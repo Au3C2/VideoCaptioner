@@ -119,6 +119,15 @@ FASTER_WHISPER_MODELS = [
         "downloadLink": "https://huggingface.co/Systran/faster-whisper-large-v3-turbo",
         "modelScopeLink": "pengzhendong/faster-whisper-large-v3-turbo",
     },
+    {
+        # Not mirrored on ModelScope; must be downloaded manually from the
+        # Hugging Face mirror into MODEL_PATH/faster-whisper-kotoba-whisper-v2.0-faster.
+        "label": "Kotoba-Whisper-v2.0-faster",
+        "value": "faster-whisper-kotoba-whisper-v2.0-faster",
+        "size": "1512927867",
+        "downloadLink": "https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-faster",
+        "modelScopeLink": "",
+    },
 ]
 
 
@@ -511,10 +520,23 @@ class FasterWhisperDownloadDialog(MessageBoxBase):
             )
             return
 
+        model = FASTER_WHISPER_MODELS[row]
+        if not model.get("modelScopeLink"):
+            InfoBar.warning(
+                self.tr("需手动下载"),
+                self.tr(
+                    "该模型未在 ModelScope 镜像，请从 Hugging Face 镜像站 "
+                    "(kotoba-tech/kotoba-whisper-v2.0-faster) 下载，并放入模型目录下的 "
+                    "faster-whisper-kotoba-whisper-v2.0-faster 文件夹。"
+                ),
+                duration=8000,
+                parent=self,
+            )
+            return
+
         FasterWhisperDownloadDialog.is_downloading = True
         self._set_all_download_buttons_enabled(False)
 
-        model = FASTER_WHISPER_MODELS[row]
         self.progress_bar.show()
         self.progress_label.show()
         self.progress_label.setText(self.tr(f"正在下载 {model['label']} 模型..."))

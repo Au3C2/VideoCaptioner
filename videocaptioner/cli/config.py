@@ -78,6 +78,7 @@ DEFAULTS: Dict[str, Any] = {
         "language": "auto",
         "faster_whisper": {
             "model": "large-v3",
+            "model_dir": "",
             "device": "auto",
             "vad_filter": True,
             "vad_method": "silero-v4-fw",

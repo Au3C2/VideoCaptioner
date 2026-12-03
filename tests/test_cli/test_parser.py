@@ -74,6 +74,20 @@ class TestTranscribeParser:
     def test_file_not_found(self):
         assert main(["transcribe", "/nonexistent/file.mp4"]) == EXIT.FILE_NOT_FOUND
 
+    def test_fw_model_dir_flag_is_registered(self):
+        # Unregistered flags make argparse exit with code 2.
+        assert (
+            main(
+                [
+                    "transcribe",
+                    "/nonexistent/fw-model-dir-test.mp4",
+                    "--fw-model-dir",
+                    "/custom/models",
+                ]
+            )
+            == EXIT.FILE_NOT_FOUND
+        )
+
     def test_verbose_quiet_mutually_exclusive(self):
         with pytest.raises(SystemExit) as exc:
             main(["transcribe", "test.mp4", "-v", "-q"])
