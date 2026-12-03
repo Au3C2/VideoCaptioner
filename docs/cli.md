@@ -57,6 +57,34 @@ videocaptioner transcribe <文件> [选项]
 | `-o PATH` | 输出文件或目录路径 |
 | `--format` | 输出格式：`srt`(默认) `ass` `txt` `json` |
 
+#### 本地 Faster-Whisper 模型
+
+`faster-whisper` 引擎通过配置文件启用（不在 `--asr` 选项中）。模型以 CTranslate2 格式存放在项目模型目录的 `faster-whisper-<模型名>/` 子目录下。开发模式下模型目录为 `AppData/models/`，pip 安装模式下为 `platformdirs.user_data_path("VideoCaptioner") / "models"`。以下以开发模式为例：
+
+```toml
+[transcribe]
+asr = "faster-whisper"
+language = "ja"
+
+[transcribe.faster_whisper]
+model = "kotoba-whisper-v2.0-faster"
+model_dir = ""          # 留空则使用 AppData/models
+device = "cpu"
+```
+
+`kotoba-whisper-v2.0-faster` 是 `kotoba-tech` 发布的日语蒸馏模型（基于 Whisper large-v3，速度约为 large-v3 的 6 倍）。可从 Hugging Face 镜像站下载后放入：
+
+```
+AppData/models/faster-whisper-kotoba-whisper-v2.0-faster/
+├── config.json
+├── model.bin
+├── preprocessor_config.json
+├── tokenizer.json
+└── vocabulary.json
+```
+
+隐藏参数 `--fw-model` / `--fw-model-dir` 可临时覆盖上述两项配置。
+
 ---
 
 ### `subtitle` — 字幕优化与翻译

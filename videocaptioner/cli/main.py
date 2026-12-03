@@ -131,7 +131,7 @@ def _build_transcribe_parser(subparsers) -> None:
                           "or whisper-cpp (default: large-v2)")
 
     # Advanced options (configurable via 'config set', hidden from --help)
-    for arg in ["--fw-model", "--fw-device", "--fw-vad-method", "--fw-prompt", "--whisper-prompt"]:
+    for arg in ["--fw-model", "--fw-model-dir", "--fw-device", "--fw-vad-method", "--fw-prompt", "--whisper-prompt"]:
         p.add_argument(arg, help=argparse.SUPPRESS)
     p.add_argument("--fw-vad-threshold", type=float, help=argparse.SUPPRESS)
     p.add_argument("--fw-voice-extraction", action="store_true", help=argparse.SUPPRESS)
@@ -551,6 +551,7 @@ def _build_cli_overrides(args: argparse.Namespace) -> dict:
 
     # FasterWhisper
     _set("transcribe.faster_whisper.model", getattr(args, "fw_model", None))
+    _set("transcribe.faster_whisper.model_dir", getattr(args, "fw_model_dir", None))
     _set("transcribe.faster_whisper.device", getattr(args, "fw_device", None))
     _set("transcribe.faster_whisper.vad_method", getattr(args, "fw_vad_method", None))
     _set("transcribe.faster_whisper.vad_threshold", getattr(args, "fw_vad_threshold", None))

@@ -347,6 +347,8 @@ class FasterWhisperModelEnum(Enum):
     LARGE_V2 = "large-v2"
     LARGE_V3 = "large-v3"
     LARGE_V3_TURBO = "large-v3-turbo"
+    # Japanese-distilled Whisper (CTranslate2 weights from kotoba-tech).
+    KOTOBA_WHISPER_V2_FASTER = "kotoba-whisper-v2.0-faster"
 
 
 LANGUAGES = {

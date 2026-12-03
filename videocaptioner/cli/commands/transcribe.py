@@ -3,11 +3,30 @@
 import os
 from argparse import Namespace
 from pathlib import Path
+from typing import Optional
 
 from videocaptioner.cli import exit_codes as EXIT
 from videocaptioner.cli import output
 from videocaptioner.cli.config import get
 from videocaptioner.cli.validators import validate_transcribe
+from videocaptioner.config import MODEL_PATH
+
+
+def _resolve_faster_whisper_model_dir(
+    config: dict, model_name: Optional[str]
+) -> Optional[str]:
+    """Resolve the model directory without changing legacy CLI behavior.
+
+    An explicit config value wins. Otherwise the project model root is used
+    only when the requested model is actually present there; existing users
+    relying on the binary's default model location keep that behavior.
+    """
+    configured = get(config, "transcribe.faster_whisper.model_dir", "")
+    if configured:
+        return str(configured)
+    if model_name and (MODEL_PATH / f"faster-whisper-{model_name}").is_dir():
+        return str(MODEL_PATH)
+    return None
 
 
 def run(args: Namespace, config: dict) -> int:
@@ -96,13 +115,17 @@ def run(args: Namespace, config: dict) -> int:
     wcpp_model_str = get(config, "transcribe.whisper_cpp.model", "large-v2")
     wcpp_model_enum = next((m for m in WhisperModelEnum if m.value == wcpp_model_str), None)
 
+    model_dir = _resolve_faster_whisper_model_dir(
+        config, fw_model_enum.value if fw_model_enum else None
+    )
+
     transcribe_config = TranscribeConfig(
         transcribe_model=asr_map.get(asr_engine),
         transcribe_language=language if language != "auto" else "",
         need_word_time_stamp=getattr(args, "word_timestamps", False),
         # FasterWhisper options
         faster_whisper_model=fw_model_enum,
-        faster_whisper_model_dir=None,
+        faster_whisper_model_dir=model_dir,
         faster_whisper_device=get(config, "transcribe.faster_whisper.device", "auto"),
         faster_whisper_vad_filter=get(config, "transcribe.faster_whisper.vad_filter", True),
         faster_whisper_vad_method=vad_enum,
