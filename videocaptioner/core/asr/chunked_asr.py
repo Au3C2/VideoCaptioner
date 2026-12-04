@@ -194,7 +194,8 @@ class ChunkedASR:
                     # 只允许进度单调递增
                     if overall > last_overall:
                         last_overall = overall
-                        callback(overall, f"{idx+1}/{total_chunks}: {message}")
+                        # 显示整体进度百分比，与单块场景及进度圆环保持一致
+                        callback(overall, f"{overall}%")
 
             # 为当前 chunk 创建独立的 ASR 实例
             # 使用 chunk_bytes 作为音频输入

@@ -459,6 +459,27 @@ class TestProgressCallback:
         finally:
             Path(audio_input).unlink()
 
+    def test_callback_message_uses_overall_percent(self):
+        """分块场景下回调消息应为整体进度百分比，不含块号。"""
+        audio_input = create_test_audio_file(1000)
+        try:
+            callback_calls = []
+
+            def mock_callback(progress: int, message: str):
+                callback_calls.append((progress, message))
+
+            chunked = ChunkedASR(
+                asr_class=MockASR, audio_path=audio_input, chunk_length=480
+            )
+            chunked.run(callback=mock_callback)
+
+            assert callback_calls
+            for progress, message in callback_calls:
+                assert message == f"{progress}%"
+                assert "/" not in message and ":" not in message
+        finally:
+            Path(audio_input).unlink()
+
 
 # ============================================================================
 # 集成测试
