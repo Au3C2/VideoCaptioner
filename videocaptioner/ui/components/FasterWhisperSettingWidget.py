@@ -133,15 +133,18 @@ FASTER_WHISPER_MODELS = [
 
 # 在类外添加这个工具函数
 def check_faster_whisper_exists() -> tuple[bool, list[str]]:
-    """检查 faster-whisper 程序是否存在
+    """检查 Faster-Whisper 是否可用。
 
-    检查以下两种情况:
-    1. bin目录下是否有 faster-whisper.exe
-    2. bin目录下是否有 Faster-Whisper-XXL/faster-whisper-xxl.exe
-
-    Returns:
-        tuple[bool, list[str]]: (是否存在程序, 已安装的版本列表)
+    转录已改为使用 Python faster-whisper API，因此优先检查该依赖是否
+    安装；若未安装，则回退检查旧版外部可执行文件是否仍然存在。
     """
+    try:
+        import faster_whisper  # noqa: F401
+
+        return True, ["Python"]
+    except ImportError:
+        pass
+
     bin_path = Path(BIN_PATH)
     installed_versions = []
 
@@ -234,8 +237,15 @@ class FasterWhisperDownloadDialog(MessageBoxBase):
 
         # 检查已安装的版本
         has_program, installed_versions = check_faster_whisper_exists()
+        python_backend = installed_versions == ["Python"]
 
-        if has_program:
+        if python_backend:
+            program_status = BodyLabel(
+                self.tr("使用 Python faster-whisper 引擎（无需下载外部程序）"), self
+            )
+            program_status.setStyleSheet("color: green")
+            layout.addWidget(program_status)
+        elif has_program:
             # 显示已安装版本
             versions_text = " + ".join(installed_versions)
             program_status = BodyLabel(self.tr(f"已安装版本: {versions_text}"), self)
@@ -250,17 +260,18 @@ class FasterWhisperDownloadDialog(MessageBoxBase):
             desc_label = BodyLabel(self.tr("未下载Faster Whisper 程序"), self)
             layout.addWidget(desc_label)
 
-        # 下载控件
+        # 下载控件（Python 后端不需要外部程序）
         program_layout = QHBoxLayout()
         self.program_combo = ComboBox(self)
         self.program_combo.setFixedWidth(300)
         self.program_combo.hide()
 
         # 只显示未安装的版本
-        for program in FASTER_WHISPER_PROGRAMS:
-            version_type = program["type"]
-            if version_type not in installed_versions:
-                self.program_combo.addItem(f"{program['label']} ({program['size']})")
+        if not python_backend:
+            for program in FASTER_WHISPER_PROGRAMS:
+                version_type = program["type"]
+                if version_type not in installed_versions:
+                    self.program_combo.addItem(f"{program['label']} ({program['size']})")
 
         # 如果还有可下载的版本，显示下载控件
         if self.program_combo.count() > 0:

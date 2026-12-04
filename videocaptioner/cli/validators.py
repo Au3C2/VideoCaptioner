@@ -128,11 +128,12 @@ def validate_ffmpeg() -> bool:
 
 
 def validate_faster_whisper() -> bool:
-    """Check that FasterWhisper executable is available."""
-    if not shutil.which("faster-whisper-xxl") and not shutil.which("faster-whisper") and not shutil.which("faster_whisper"):
-        output.error("FasterWhisper not found on PATH")
-        output.hint("Download from the GUI (Settings > FasterWhisper), or install manually.")
-        output.hint("See: https://github.com/Purfview/whisper-standalone-win")
+    """Check that the faster-whisper Python package is available."""
+    try:
+        import faster_whisper  # noqa: F401
+    except ImportError:
+        output.error("faster-whisper Python package not found")
+        output.hint("Install it with: pip install faster-whisper")
         return False
     return True
 
