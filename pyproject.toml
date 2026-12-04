@@ -37,8 +37,8 @@ dependencies = [
     "PyQt-Fluent-Widgets==1.8.4",
     "modelscope>=1.32.0",
     "psutil>=7.0.0",
-    "GPUtil>=1.4.0",
     "edge-tts>=7.2.8",
+    "faster-whisper>=1.1",
 ]
 
 [project.optional-dependencies]
@@ -107,7 +107,6 @@ dev = [
     "PyQt-Fluent-Widgets==1.8.4",
     "modelscope>=1.32.0",
     "psutil>=7.0.0",
-    "GPUtil>=1.4.0",
 ]
 
 [tool.pyright]

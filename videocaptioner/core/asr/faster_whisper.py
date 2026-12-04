@@ -1,19 +1,12 @@
 import hashlib
-import os
-import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Union
 
-try:
-    import GPUtil
-except ImportError:
-    GPUtil = None  # type: ignore[assignment]
+from videocaptioner.config import MODEL_PATH
 
 from ..utils.logger import setup_logger
-from ..utils.subprocess_helper import StreamReader
 from .asr_data import ASRData, ASRDataSeg
 from .base import BaseASR
 from .status import ASRStatus
@@ -21,11 +14,56 @@ from .status import ASRStatus
 logger = setup_logger("faster_whisper")
 
 
+# Repository id used when a short model name is not found locally.
+MODEL_REPO_IDS = {
+    "kotoba-whisper-v2.0-faster": "kotoba-tech/kotoba-whisper-v2.0-faster",
+}
+
+
+def _format_timestamp(seconds: float) -> str:
+    """Format seconds as an SRT timestamp."""
+    hours = int(seconds // 3600)
+    minutes = int((seconds % 3600) // 60)
+    secs = int(seconds % 60)
+    millis = int(round((seconds - int(seconds)) * 1000))
+    if millis == 1000:
+        millis = 0
+        secs += 1
+    if secs == 60:
+        secs = 0
+        minutes += 1
+    if minutes == 60:
+        minutes = 0
+        hours += 1
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
+
+
+def _split_segment_text(text: str, max_width: int) -> List[str]:
+    """Split a long segment into lines, preferring punctuation boundaries."""
+    if len(text) <= max_width:
+        return [text]
+    parts: List[str] = []
+    current = ""
+    for char in text:
+        current += char
+        if len(current) >= max_width and char in "，。！？；、,.!?;: ":
+            parts.append(current.strip())
+            current = ""
+    if current.strip():
+        parts.append(current.strip())
+    # If punctuation produced no split, fall back to a hard character split.
+    if len(parts) == 1 and len(parts[0]) > max_width:
+        parts = [
+            text[i : i + max_width].strip() for i in range(0, len(text), max_width)
+        ]
+    return [p for p in parts if p]
+
+
 class FasterWhisperASR(BaseASR):
     """Faster-Whisper local ASR implementation.
 
-    Runs whisper model locally using faster-whisper/faster-whisper-xxl binary.
-    Supports CPU/CUDA acceleration and various VAD methods.
+    Runs a local CTranslate2 Whisper model through the Python faster-whisper
+    API. Supports CPU/CUDA acceleration and both standard and distilled models.
     """
 
     def __init__(
@@ -57,10 +95,23 @@ class FasterWhisperASR(BaseASR):
     ):
         super().__init__(audio_input, use_cache)
 
-        # 基本参数
-        self.model_path = whisper_model
-        self.model_dir = model_dir
-        self.faster_whisper_program = faster_whisper_program
+        # Resolve the model location. If a directory named
+        # "faster-whisper-<model>" exists under the model root, use it;
+        # otherwise fall back to the name itself so faster-whisper can
+        # resolve it as a Hugging Face repo id.
+        self.model_name = whisper_model
+        model_root = Path(model_dir) if model_dir else MODEL_PATH
+        candidate = model_root / f"faster-whisper-{whisper_model}"
+        if candidate.is_dir():
+            self.local_model_path = str(candidate)
+        elif Path(whisper_model).is_dir():
+            self.local_model_path = whisper_model
+        else:
+            # Fall back to the known Hugging Face repo id when available.
+            self.local_model_path = MODEL_REPO_IDS.get(whisper_model, whisper_model)
+
+        # Attach to the model so the model can be loaded lazily on first run.
+        self.model = None
         self.need_word_time_stamp = need_word_time_stamp
         self.language = language
         self.device = device
@@ -86,11 +137,9 @@ class FasterWhisperASR(BaseASR):
 
         self.process = None
 
-        # 断句宽度
-        if self.language in ["zh", "ja", "ko"]:
-            self.max_line_width = 30
-        else:
-            self.max_line_width = 90
+        # 断句宽度：仅当调用方未显式指定（使用默认值 100）时按语言设定。
+        if max_line_width == 100:
+            self.max_line_width = 30 if self.language in ["zh", "ja", "ko"] else 90
 
         # 断句选项
         if self.need_word_time_stamp:
@@ -98,106 +147,6 @@ class FasterWhisperASR(BaseASR):
         else:
             self.one_word = 0
             self.sentence = True
-
-        # 根据设备选择程序
-        if self.device == "cpu":
-            if shutil.which("faster-whisper-xxl"):
-                self.faster_whisper_program = "faster-whisper-xxl"
-            else:
-                if not shutil.which("faster-whisper"):
-                    raise EnvironmentError("faster-whisper program not found，请确保已经下载。")
-                self.faster_whisper_program = "faster-whisper"
-                self.vad_method = ""
-        elif self.device == "cuda":
-            if not shutil.which("faster-whisper-xxl"):
-                raise EnvironmentError(
-                    "faster-whisper-xxl 程序未找到，请确保已经下载。"
-                )
-            self.faster_whisper_program = "faster-whisper-xxl"
-
-    def _build_command(self, audio_input: str) -> List[str]:
-        """Build command line arguments for faster-whisper."""
-
-        cmd = [
-            str(self.faster_whisper_program),
-            "-m",
-            str(self.model_path),
-            # "--verbose", "true",
-            "--print_progress",
-        ]
-
-        # 添加模型目录参数
-        if self.model_dir:
-            cmd.extend(["--model_dir", str(self.model_dir)])
-
-        cmd.extend([str(audio_input), "-d", self.device, "--output_format", self.output_format])
-
-        # 有指定语言才传 -l，空字符串让 faster-whisper 自动检测
-        if self.language:
-            cmd.extend(["-l", self.language])
-
-        # 输出目录
-        if self.output_dir:
-            cmd.extend(["-o", str(self.output_dir)])
-        else:
-            cmd.extend(["-o", "source"])
-
-        # VAD 相关参数
-        if self.vad_filter:
-            cmd.extend(
-                [
-                    "--vad_filter",
-                    "true",
-                    "--vad_threshold",
-                    f"{self.vad_threshold:.2f}",
-                ]
-            )
-            if self.vad_method:
-                cmd.extend(["--vad_method", self.vad_method])
-        else:
-            cmd.extend(["--vad_filter", "false"])
-
-        # 人声分离
-        if self.ff_mdx_kim2 and self.faster_whisper_program.startswith(
-            "faster-whisper-xxl"
-        ):
-            cmd.append("--ff_mdx_kim2")
-
-        # 文本处理参数
-        if self.one_word:
-            self.one_word = 1
-        else:
-            self.one_word = 0
-        if self.one_word in [0, 1, 2]:
-            cmd.extend(["--one_word", str(self.one_word)])
-
-        if self.sentence:
-            cmd.extend(
-                [
-                    "--sentence",
-                    "--max_line_width",
-                    str(self.max_line_width),
-                    "--max_line_count",
-                    str(self.max_line_count),
-                    "--max_comma",
-                    str(self.max_comma),
-                    "--max_comma_cent",
-                    str(self.max_comma_cent),
-                ]
-            )
-
-        # 提示词
-        if self.prompt:
-            cmd.extend(["--initial_prompt", self.prompt])
-
-        # 完成的提示音
-        cmd.extend(["--beep_off"])
-
-        # 检测 50 系显卡，添加 compute_type 参数
-        if is_rtx_50_series():
-            cmd.extend(["--compute_type", "float16"])
-
-        return cmd
 
     def _make_segments(self, resp_data: str) -> List[ASRDataSeg]:
         asr_data = ASRData.from_srt(resp_data)
@@ -224,125 +173,114 @@ class FasterWhisperASR(BaseASR):
 
         return filtered_segments
 
+    def _load_model(self) -> Any:
+        """Load the CTranslate2 model lazily via the Python API."""
+        if self.model is None:
+            from faster_whisper import WhisperModel
+
+            # CTranslate2 natively supports "auto"; pass it through unchanged.
+            # Use float16 for explicit CUDA, otherwise int8.
+            device = self.device
+            compute_type = "float16" if self.device == "cuda" else "int8"
+            self.model = WhisperModel(
+                self.local_model_path, device=device, compute_type=compute_type
+            )
+        return self.model
+
     def _run(
         self, callback: Optional[Callable[[int, str], None]] = None, **kwargs: Any
     ) -> str:
-        def _default_callback(x, y):
-            pass
-
         if callback is None:
-            callback = _default_callback
 
-        with tempfile.TemporaryDirectory() as temp_path:
-            temp_dir = Path(temp_path)
-            wav_path = temp_dir / "audio.wav"
-            output_path = wav_path.with_suffix(".srt")
+            def callback(x, y):
+                pass
 
-            if isinstance(self.audio_input, str):
-                shutil.copy2(self.audio_input, wav_path)
-            else:
-                if self.file_binary:
-                    wav_path.write_bytes(self.file_binary)
-                else:
-                    raise ValueError("No audio data available")
-
-            cmd = self._build_command(str(wav_path))
-
-            logger.debug("Faster Whisper command: %s", " ".join(cmd))
-            callback(*ASRStatus.TRANSCRIBING.with_progress(5))
-
-            self.process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="ignore",
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        if self.ff_mdx_kim2:
+            logger.warning(
+                "Vocal extraction (ff_mdx_kim2) is not supported by the Python "
+                "faster-whisper backend; ignoring it."
+            )
+        if self.vad_filter and self.vad_method:
+            logger.warning(
+                "Custom VAD method '%s' is not supported by the Python "
+                "faster-whisper backend; using the built-in Silero VAD.",
+                self.vad_method,
             )
 
-            # 使用 StreamReader 处理输出
-            reader = StreamReader(self.process)
-            reader.start_reading()
+        with tempfile.TemporaryDirectory() as temp_path:
+            wav_path = Path(temp_path) / "audio.wav"
+            if isinstance(self.audio_input, str):
+                shutil.copy2(self.audio_input, wav_path)
+            elif self.file_binary:
+                wav_path.write_bytes(self.file_binary)
+            else:
+                raise ValueError("No audio data available")
 
-            is_finish = False
-            error_msg = ""
-            last_progress = 0
+            callback(*ASRStatus.TRANSCRIBING.with_progress(5))
+            model = self._load_model()
 
-            # 实时处理输出
-            while True:
-                # 检查进程状态
-                if self.process.poll() is not None:
-                    # 进程已ended，Reading剩余输出
-                    for stream_name, line in reader.get_remaining_output():
-                        line = line.strip()
-                        if line:
-                            if "error" in line:
-                                error_msg += line
-                            else:
-                                logger.debug(line)
-                    break
+            vad_parameters = None
+            if self.vad_filter:
+                vad_parameters = {"threshold": self.vad_threshold}
 
-                # Reading输出
-                output = reader.get_output(timeout=0.1)
-                if output:
-                    stream_name, line = output
-                    line = line.strip()
-                    if line:
-                        # 解析进度百分比
-                        if match := re.search(r"(\d+)%", line):
-                            progress = int(match.group(1))
-                            if progress == 100:
-                                is_finish = True
-                            mapped_progress = int(5 + (progress * 0.9))
-                            # 只允许进度单调递增
-                            if mapped_progress > last_progress:
-                                last_progress = mapped_progress
-                                callback(mapped_progress, f"{mapped_progress}%")
-                        if "Subtitles are written to" in line:
-                            is_finish = True
-                            callback(*ASRStatus.COMPLETED.callback_tuple())
-                        if "error" in line or "Error" in line:
-                            error_msg += line
-                            logger.error(line)
-                        else:
-                            logger.debug(line)
+            segments, info = model.transcribe(
+                str(wav_path),
+                language=self.language or None,
+                vad_filter=self.vad_filter,
+                vad_parameters=vad_parameters,
+                word_timestamps=self.need_word_time_stamp,
+                initial_prompt=self.prompt or None,
+                # Distilled models such as kotoba-whisper recommend disabling
+                # conditioning on previous text to avoid hallucination loops.
+                condition_on_previous_text=False,
+            )
 
-            if not is_finish:
-                logger.error("Faster Whisper Error: %s", error_msg)
-                raise RuntimeError(error_msg)
-
-            # 判断是否识别成功
-            if not output_path.exists():
-                logger.debug("Faster Whisper 返回值: %s", self.process.returncode)
-                raise RuntimeError(f"Faster Whisper 输出文件不存在: {output_path}")
-
-            logger.debug("Faster Whisper ASR completed")
+            srt_lines: List[str] = []
+            index = 1
+            for segment in segments:
+                if self.need_word_time_stamp and getattr(segment, "words", None):
+                    for word in segment.words:
+                        srt_lines.append(
+                            f"{index}\n{_format_timestamp(word.start)} --> "
+                            f"{_format_timestamp(word.end)}\n{word.word.strip()}\n"
+                        )
+                        index += 1
+                else:
+                    text = segment.text.strip()
+                    if self.sentence and text:
+                        text_lines = _split_segment_text(text, self.max_line_width)
+                    else:
+                        text_lines = [text]
+                    duration = segment.end - segment.start
+                    for j, line in enumerate(text_lines):
+                        seg_start = segment.start + duration * j / len(text_lines)
+                        seg_end = segment.start + duration * (j + 1) / len(text_lines)
+                        srt_lines.append(
+                            f"{index}\n{_format_timestamp(seg_start)} --> "
+                            f"{_format_timestamp(seg_end)}\n{line}\n"
+                        )
+                        index += 1
+                if info.duration:
+                    progress = min(95, int(5 + (segment.end / info.duration) * 90))
+                    callback(progress, f"{progress}%")
 
             callback(*ASRStatus.COMPLETED.callback_tuple())
+            return "\n".join(srt_lines)
 
-            return output_path.read_text(encoding="utf-8")
-
-    def _get_key(self):
-        """获取缓存key"""
-        cmd = self._build_command("")
-        cmd_hash = hashlib.md5(str(cmd).encode()).hexdigest()
+    def _get_key(self) -> str:
+        """Generate the cache key."""
+        key = "|".join(
+            [
+                self.local_model_path,
+                self.language or "",
+                self.device,
+                str(self.vad_filter),
+                f"{self.vad_threshold:.2f}",
+                self.prompt or "",
+                str(self.need_word_time_stamp),
+                str(self.sentence),
+                str(self.max_line_width),
+            ]
+        )
+        cmd_hash = hashlib.md5(key.encode()).hexdigest()
         return f"{self.crc32_hex}-{cmd_hash}"
-
-
-def is_rtx_50_series() -> bool:
-    """检测是否为 RTX 50 系显卡"""
-    if GPUtil is None:
-        logger.debug("GPUtil 未安装，无法检测 GPU 型号")
-        return False
-    try:
-        gpus = GPUtil.getGPUs()
-        for gpu in gpus:
-            gpu_name = gpu.name.lower()
-            # 检测是否包含 50 系列标识，如 RTX 5090, RTX 5080 等
-            if re.search(r"rtx\s*50\d{2}", gpu_name):
-                logger.debug(f"Detected RTX 50 系显卡: {gpu.name}")
-                return True
-    except Exception as e:
-        logger.debug(f"无法检测 GPU 型号: {e}")
-    return False
