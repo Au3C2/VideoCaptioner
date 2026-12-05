@@ -405,7 +405,7 @@ tts_workers = 5
 
 `reasoning_effort` 与 `structured_output` 会应用到统一 LLM 客户端的调用（字幕优化、翻译、术语抽取）：
 
-- `reasoning_effort`：思考强度。`auto` 不发送该参数；部分模型支持 `minimal`/`low`/`medium`/`high`。服务不支持时会自动回退。
+- `reasoning_effort`：思考强度。`auto` 不发送该参数；`off` 发送 `thinking: {"type": "disabled"}` 以关闭思考；`minimal`/`low`/`medium`/`high` 发送 `reasoning_effort`。服务不支持某个参数时会自动去掉并重试（日志会提示），具体支持的值取决于服务端（例如部分网关只接受 `low`/`high`/`max`）。
 - `structured_output`：仅对要求 JSON 输出的任务生效（优化、翻译、术语抽取）；断句等纯文本任务保持原输出格式。服务不支持 `response_format` 时会自动去掉并重试。
 
 配音改写（`dubbing`）使用独立的客户端，暂不受这两个选项影响。

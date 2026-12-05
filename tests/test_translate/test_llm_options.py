@@ -127,6 +127,30 @@ class TestRequestBuilding:
         assert "reasoning_effort" not in request_kwargs
         assert "response_format" not in request_kwargs
 
+    def test_off_sends_thinking_disabled(self):
+        fake = MagicMock()
+        with patch.object(
+            llm_client, "_create_completion", return_value=fake
+        ) as create, patch.object(llm_client, "log_llm_response"):
+            llm_client._call_llm_api(
+                PLAIN_MESSAGES, "demo-model", 1, reasoning_effort="off"
+            )
+        request_kwargs = create.call_args.args[3]
+        assert request_kwargs["thinking"] == {"type": "disabled"}
+        assert "reasoning_effort" not in request_kwargs
+
+    def test_thinking_rejected_falls_back(self):
+        error = _bad_request("Unrecognized request argument supplied: thinking")
+        fake = MagicMock()
+        with patch.object(
+            llm_client, "_create_completion", side_effect=[error, fake]
+        ) as create, patch.object(llm_client, "log_llm_response"):
+            llm_client._call_llm_api(
+                PLAIN_MESSAGES, "demo-model", 1, reasoning_effort="off"
+            )
+        assert create.call_count == 2
+        assert "thinking" not in create.call_args.args[3]
+
     def test_response_format_rejected_falls_back(self):
         error = _bad_request("unsupported parameter: response_format")
         fake = MagicMock()

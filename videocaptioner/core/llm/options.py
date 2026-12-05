@@ -14,7 +14,7 @@ logger = setup_logger("llm_options")
 
 DEFAULT_REASONING_EFFORT = "auto"
 DEFAULT_STRUCTURED_OUTPUT = False
-REASONING_EFFORT_CHOICES = ("auto", "minimal", "low", "medium", "high")
+REASONING_EFFORT_CHOICES = ("auto", "off", "minimal", "low", "medium", "high")
 
 _lock = threading.Lock()
 _reasoning_effort: str = DEFAULT_REASONING_EFFORT

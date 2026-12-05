@@ -116,7 +116,10 @@ def _call_llm_api(
 ) -> Any:
     """实际调用 LLM API（带重试）"""
     request_kwargs = dict(kwargs)
-    if reasoning_effort and reasoning_effort != "auto":
+    if reasoning_effort == "off":
+        # DeepSeek/Qwen-style gateways disable thinking explicitly.
+        request_kwargs["thinking"] = {"type": "disabled"}
+    elif reasoning_effort and reasoning_effort != "auto":
         request_kwargs["reasoning_effort"] = reasoning_effort
 
     # Structured output only applies to JSON-oriented prompts. Plain-text tasks
@@ -141,12 +144,31 @@ def _call_llm_api(
                 for marker in ("response_format", "response format", "json_object")
             ):
                 request_kwargs.pop("response_format")
+                logger.warning(
+                    "Server rejected response_format; retrying without it"
+                )
+                dropped = True
+            if "thinking" in request_kwargs and any(
+                marker in text
+                for marker in (
+                    "thinking",
+                    "thought",
+                    "extra inputs",
+                    "unexpected",
+                    "not permitted",
+                )
+            ):
+                request_kwargs.pop("thinking")
+                logger.warning("Server rejected 'thinking'; retrying without it")
                 dropped = True
             if (
                 "reasoning_effort" in request_kwargs
                 and "reasoning_effort" in text
             ):
                 request_kwargs.pop("reasoning_effort")
+                logger.warning(
+                    "Server rejected reasoning_effort; retrying without it"
+                )
                 dropped = True
             if not dropped or attempt == max_attempts - 1:
                 raise
