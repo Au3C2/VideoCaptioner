@@ -14,6 +14,7 @@ All提示词以 Markdown 文件形式存储，支持模板变量替换。
 """
 
 import functools
+from enum import Enum
 from pathlib import Path
 from string import Template
 
@@ -68,7 +69,13 @@ def get_prompt(prompt_path: str, **kwargs) -> str:
 
     # 使用 Template 进行变量替换
     template = Template(raw_prompt)
-    return template.safe_substitute(**kwargs)
+    # Enums are rendered via their value, otherwise str() would print the
+    # member name (e.g. "TargetLanguage.SIMPLIFIED_CHINESE").
+    resolved = {
+        key: value.value if isinstance(value, Enum) else value
+        for key, value in kwargs.items()
+    }
+    return template.safe_substitute(**resolved)
 
 
 def list_prompts() -> list[str]:
