@@ -4,6 +4,9 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+from diskcache import Cache
+
 from videocaptioner.core.entities import SubtitleProcessData
 from videocaptioner.core.translate.factory import TranslatorFactory
 from videocaptioner.core.translate.llm_translator import (
@@ -11,6 +14,17 @@ from videocaptioner.core.translate.llm_translator import (
     _term_present,
 )
 from videocaptioner.core.translate.types import TargetLanguage, TranslatorType
+
+
+@pytest.fixture(autouse=True)
+def isolated_translate_cache(tmp_path, monkeypatch):
+    """Keep translator caches out of the real user cache directory."""
+    from videocaptioner.core.translate import base as translate_base
+
+    cache = Cache(str(tmp_path / "translate_cache"))
+    monkeypatch.setattr(translate_base, "get_translate_cache", lambda: cache)
+    yield
+    cache.close()
 
 
 def _make_translator(**kwargs) -> LLMTranslator:
@@ -55,6 +69,13 @@ class TestTermMatching:
         assert _term_present("US", "give us a break") is False
         assert _term_present("US", "the US army") is True
         assert _term_present("IT", "It is fine") is False
+
+    def test_numeric_adjacency_allowed(self):
+        assert _term_present("C++", "C++11 is here") is True
+        assert _term_present("C++", "C++Builder") is False
+
+    def test_long_ascii_case_insensitive(self):
+        assert _term_present("mida", "MIDA-849") is True
 
     def test_cjk_substring(self):
         assert _term_present("川口", "川口さん") is True
@@ -257,6 +278,8 @@ class TestTruncation:
         assert "[...reference truncated...]" in translator.full_context
         assert "t1" in translator.full_context
         assert "t9" in translator.full_context
+        marker = "\n[...reference truncated...]\n"
+        assert len(translator.full_context) <= 20 + len(marker)
 
 
 class TestGlossaryCache:

@@ -15,6 +15,12 @@ from videocaptioner.core.translate.types import TargetLanguage
 from videocaptioner.core.utils.cache import generate_cache_key
 
 MAX_GLOSSARY_TERMS = 20
+MAX_INJECTED_TERMS = 100
+
+
+def _clean_term(value: str) -> str:
+    """Flatten glossary terms so each entry stays on a single line."""
+    return re.sub(r"\s+", " ", value.replace("=>", " ")).strip()
 
 
 def _escape_xml(text: str) -> str:
@@ -171,11 +177,12 @@ class LLMTranslator(BaseTranslator):
             parsed = json_repair.loads(response.choices[0].message.content.strip())
             if not isinstance(parsed, dict):
                 return {}
-            result = {
-                str(source).strip(): str(target).strip()
-                for source, target in list(parsed.items())[:MAX_GLOSSARY_TERMS]
-                if str(source).strip() and str(target).strip()
-            }
+            result: Dict[str, str] = {}
+            for source, target in list(parsed.items())[:MAX_GLOSSARY_TERMS]:
+                source_clean = _clean_term(str(source))
+                target_clean = _clean_term(str(target))
+                if source_clean and target_clean:
+                    result[source_clean] = target_clean
             try:
                 self._cache.set(cache_key, result, expire=86400 * 7)
             except Exception:
@@ -207,9 +214,10 @@ class LLMTranslator(BaseTranslator):
                 if _term_present(source, batch_text)
             }
             if relevant:
+                items = list(relevant.items())[:MAX_INJECTED_TERMS]
                 lines = "\n".join(
                     f"{_escape_tags(source)} => {_escape_tags(target)}"
-                    for source, target in relevant.items()
+                    for source, target in items
                 )
                 parts.append(
                     "<glossary>\n"

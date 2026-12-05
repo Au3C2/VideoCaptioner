@@ -98,12 +98,8 @@ class BaseTranslator(ABC):
         reference = "\n".join(
             f"{item.index}. {item.original_text}" for item in translate_data_list
         )
-        if len(reference) > MAX_REFERENCE_CHARS:
-            logger.warning(
-                "Transcript reference truncated from %d to %d chars",
-                len(reference),
-                MAX_REFERENCE_CHARS,
-            )
+        original_length = len(reference)
+        if original_length > MAX_REFERENCE_CHARS:
             # Keep both ends so late batches still see nearby context; align
             # cuts to line boundaries and mark the omission explicitly.
             half = MAX_REFERENCE_CHARS // 2
@@ -112,6 +108,11 @@ class BaseTranslator(ABC):
             head = head.rsplit("\n", 1)[0] if "\n" in head else head
             tail = tail.split("\n", 1)[-1] if "\n" in tail else tail
             reference = f"{head}\n[...reference truncated...]\n{tail}"
+            logger.warning(
+                "Transcript reference truncated from %d to %d chars",
+                original_length,
+                len(reference),
+            )
         self.full_context = reference
 
         self.glossary = self._parse_manual_glossary(self.glossary_text)
@@ -161,6 +162,10 @@ class BaseTranslator(ABC):
             if source and target:
                 glossary[source] = target
                 if len(glossary) >= MAX_MANUAL_GLOSSARY_TERMS:
+                    logger.warning(
+                        "Manual glossary truncated at %d terms",
+                        MAX_MANUAL_GLOSSARY_TERMS,
+                    )
                     break
         return glossary
 
