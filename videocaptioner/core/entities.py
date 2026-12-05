@@ -647,6 +647,9 @@ class SubtitleConfig:
     target_language: Optional["TargetLanguage"] = None
     subtitle_style: Optional[str] = None
     custom_prompt_text: Optional[str] = None
+    # Enhanced-context translation (full transcript reference + glossary).
+    enhanced_context: bool = False
+    glossary_text: Optional[str] = None
 
     def _mask_key(self, key: Optional[str]) -> str:
         """Mask sensitive key for display"""
@@ -686,6 +689,13 @@ class SubtitleConfig:
             )
             lines.append(f"  Concurrency: {self.thread_num}")
             lines.append(f"  Batch Size: {self.batch_size}")
+            if self.enhanced_context and self.translator_service == TranslatorServiceEnum.OPENAI:
+                glossary_mode = (
+                    "manual+auto" if (self.glossary_text or "").strip() else "auto"
+                )
+                lines.append(
+                    f"  Enhanced Context: True (glossary: {glossary_mode})"
+                )
 
         lines.append(f"Layout: {self.subtitle_layout.value}")
         lines.append("=" * 48)

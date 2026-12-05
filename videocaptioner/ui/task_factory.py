@@ -191,6 +191,9 @@ class TaskFactory:
             target_language=cfg.target_language.value,
             # 字幕提示
             custom_prompt_text=cfg.custom_prompt_text.value,
+            # 增强上下文
+            enhanced_context=cfg.enhanced_context.value,
+            glossary_text=cfg.glossary_text.value,
         )
 
         task = SubtitleTask(

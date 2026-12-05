@@ -1,6 +1,8 @@
 """LLM 翻译器（使用 OpenAI）"""
 
+import hashlib
 import json
+import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import json_repair
@@ -11,6 +13,39 @@ from videocaptioner.core.prompts import get_prompt
 from videocaptioner.core.translate.base import BaseTranslator, SubtitleProcessData, logger
 from videocaptioner.core.translate.types import TargetLanguage
 from videocaptioner.core.utils.cache import generate_cache_key
+
+MAX_GLOSSARY_TERMS = 20
+MAX_INJECTED_TERMS = 100
+
+
+def _clean_term(value: str) -> str:
+    """Flatten glossary terms so each entry stays on a single line."""
+    return re.sub(r"\s+", " ", value.replace("=>", " ")).strip()
+
+
+def _escape_xml(text: str) -> str:
+    """Fully escape XML-significant characters (for reference text)."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _escape_tags(text: str) -> str:
+    """Escape only angle brackets, preserving ampersands in glossary values."""
+    return text.replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _term_present(term: str, text: str) -> bool:
+    """Match glossary terms; short ASCII terms match case-sensitively.
+
+    Terms of three characters or fewer (``US``, ``IT``, ``AM``) are matched
+    case-sensitively to avoid injecting glossary entries for common words.
+    """
+    if not term:
+        return False
+    if term.isascii():
+        pattern = rf"(?<![A-Za-z]){re.escape(term)}(?![A-Za-z])"
+        flags = 0 if len(term) <= 3 else re.IGNORECASE
+        return re.search(pattern, text, flags) is not None
+    return term in text
 
 
 class LLMTranslator(BaseTranslator):
@@ -27,12 +62,16 @@ class LLMTranslator(BaseTranslator):
         custom_prompt: str,
         is_reflect: bool,
         update_callback: Optional[Callable],
+        enhanced_context: bool = False,
+        glossary_text: str = "",
     ):
         super().__init__(
             thread_num=thread_num,
             batch_num=batch_num,
             target_language=target_language,
             update_callback=update_callback,
+            enhanced_context=enhanced_context,
+            glossary_text=glossary_text,
         )
 
         self.model = model
@@ -63,6 +102,8 @@ class LLMTranslator(BaseTranslator):
                 target_language=self.target_language,
                 custom_prompt=self.custom_prompt,
             )
+
+        prompt = self._augment_prompt(prompt, subtitle_dict)
 
         try:
             # 使用agent loop进行翻译，自动验证和修正
@@ -96,6 +137,100 @@ class LLMTranslator(BaseTranslator):
             logger.error(f"LLM translation error: {e}")
             raise
             return self._translate_chunk_single(subtitle_chunk)
+
+    def _extract_glossary(
+        self, translate_data_list: List[SubtitleProcessData]
+    ) -> Dict[str, str]:
+        """Extract terminology from the full transcript with one LLM call."""
+        if not self.enhanced_context:
+            return {}
+        full_text = self.full_context or "\n".join(
+            f"{item.index}. {item.original_text}" for item in translate_data_list
+        )
+
+        # Persist the glossary by transcript hash so repeated runs stay stable.
+        cache_key = (
+            "glossary:"
+            + hashlib.sha256(full_text.encode("utf-8")).hexdigest()
+            + f":{self.model}:{self.target_language.value}"
+        )
+        try:
+            cached = self._cache.get(cache_key, default=None)
+            if isinstance(cached, dict):
+                return {str(source): str(target) for source, target in cached.items()}
+        except Exception:
+            # A corrupt cache entry should not block extraction.
+            pass
+
+        try:
+            prompt = get_prompt(
+                "translate/glossary", target_language=self.target_language
+            )
+            response = call_llm(
+                messages=[
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": full_text},
+                ],
+                model=self.model,
+                temperature=0,
+            )
+            parsed = json_repair.loads(response.choices[0].message.content.strip())
+            if not isinstance(parsed, dict):
+                return {}
+            result: Dict[str, str] = {}
+            for source, target in list(parsed.items())[:MAX_GLOSSARY_TERMS]:
+                source_clean = _clean_term(str(source))
+                target_clean = _clean_term(str(target))
+                if source_clean and target_clean:
+                    result[source_clean] = target_clean
+            try:
+                self._cache.set(cache_key, result, expire=86400 * 7)
+            except Exception:
+                pass
+            return result
+        except Exception as exc:
+            logger.warning("Glossary extraction failed: %s", exc)
+            return {}
+
+    def _augment_prompt(self, prompt: str, subtitle_dict: Dict[str, str]) -> str:
+        """Append full-transcript reference and relevant glossary terms."""
+        if not self.enhanced_context:
+            return prompt
+
+        parts = [prompt]
+        if self.full_context:
+            parts.append(
+                "<full_transcript_reference>\n"
+                f"{_escape_xml(self.full_context)}\n"
+                "</full_transcript_reference>\n"
+                "The full transcript above is for reference only. Do not translate "
+                "or repeat it. Translate only the current batch."
+            )
+        if self.glossary:
+            batch_text = " ".join(subtitle_dict.values())
+            relevant = {
+                source: target
+                for source, target in self.glossary.items()
+                if _term_present(source, batch_text)
+            }
+            if relevant:
+                items = list(relevant.items())[:MAX_INJECTED_TERMS]
+                lines = "\n".join(
+                    f"{_escape_tags(source)} => {_escape_tags(target)}"
+                    for source, target in items
+                )
+                parts.append(
+                    "<glossary>\n"
+                    f"{lines}\n"
+                    "</glossary>\n"
+                    "Use these translations for the listed terms."
+                )
+        if len(parts) > 1:
+            parts.append(
+                "Output only the JSON object for the current batch, following "
+                "the output format above."
+            )
+        return "\n\n".join(parts)
 
     def _agent_loop(
         self, system_prompt: str, subtitle_dict: Dict[str, str]
@@ -219,4 +354,8 @@ class LLMTranslator(BaseTranslator):
         chunk_key = generate_cache_key(chunk)
         lang = self.target_language.value
         model = self.model
-        return f"{class_name}:{chunk_key}:{lang}:{model}"
+        enhanced = ""
+        if self.enhanced_context:
+            signature = self._enhanced_signature or "empty"
+            enhanced = f":enhanced:{signature[:16]}"
+        return f"{class_name}:{chunk_key}:{lang}:{model}{enhanced}"

@@ -162,6 +162,19 @@ def run(args: Namespace, config: dict) -> int:
         if nfo_context:
             custom_prompt = (custom_prompt + "\n" + nfo_context).strip()
 
+    # Enhanced-context translation (full transcript reference + glossary).
+    enhanced_context = get(config, "subtitle.enhanced_context", False)
+    glossary_text = get(config, "subtitle.glossary", "")
+    if (
+        enhanced_context
+        and need_translate
+        and translator_service != "llm"
+        and not quiet
+    ):
+        output.warn(
+            "Enhanced context only applies to the LLM translator; ignoring it."
+        )
+
 
     if verbose:
         output.info(f"Optimize: {need_optimize}, Translate: {need_translate}")
@@ -241,6 +254,8 @@ def run(args: Namespace, config: dict) -> int:
                 custom_prompt=custom_prompt,
                 is_reflect=need_reflect,
                 update_callback=callback,
+                enhanced_context=enhanced_context,
+                glossary_text=glossary_text,
             )
             asr_data = translator.translate_subtitle(asr_data)
             asr_data.remove_punctuation()

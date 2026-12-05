@@ -238,6 +238,8 @@ class Config(QConfig):
         "Subtitle", "MaxWordCountEnglish", 20, RangeValidator(8, 100)
     )
     custom_prompt_text = ConfigItem("Subtitle", "CustomPromptText", "")
+    enhanced_context = ConfigItem("Subtitle", "EnhancedContext", False, BoolValidator())
+    glossary_text = ConfigItem("Subtitle", "GlossaryText", "")
 
     # ------------------- 字幕合成配置 -------------------
     soft_subtitle = ConfigItem("Video", "SoftSubtitle", False, BoolValidator())

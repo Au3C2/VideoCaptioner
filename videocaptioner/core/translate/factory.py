@@ -26,6 +26,8 @@ class TranslatorFactory:
         custom_prompt: str = "",
         is_reflect: bool = False,
         update_callback: Optional[Callable] = None,
+        enhanced_context: bool = False,
+        glossary_text: str = "",
     ) -> BaseTranslator:
         """创建翻译器实例"""
         try:
@@ -42,6 +44,8 @@ class TranslatorFactory:
                     custom_prompt=custom_prompt,
                     is_reflect=is_reflect,
                     update_callback=update_callback,
+                    enhanced_context=enhanced_context,
+                    glossary_text=glossary_text,
                 )
             elif translator_type == TranslatorType.GOOGLE:
                 batch_num = 5

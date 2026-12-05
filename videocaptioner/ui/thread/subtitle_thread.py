@@ -58,6 +58,8 @@ def create_translator_from_config(
         custom_prompt=custom_prompt,
         is_reflect=config.need_reflect,
         update_callback=callback,
+        enhanced_context=config.enhanced_context,
+        glossary_text=config.glossary_text or "",
     )
 
 

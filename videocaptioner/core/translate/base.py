@@ -1,9 +1,11 @@
 """翻译器基类"""
 
 import atexit
+import hashlib
+import json
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from videocaptioner.core.asr.asr_data import ASRData, ASRDataSeg
 from videocaptioner.core.entities import SubtitleProcessData
@@ -12,6 +14,11 @@ from videocaptioner.core.utils.cache import generate_cache_key, get_translate_ca
 from videocaptioner.core.utils.logger import setup_logger
 
 logger = setup_logger("subtitle_translator")
+
+# Upper bound for the read-only transcript reference injected into each batch.
+# Keeps requests within model context windows for high-text-volume videos.
+MAX_REFERENCE_CHARS = 30000
+MAX_MANUAL_GLOSSARY_TERMS = 200
 
 
 class BaseTranslator(ABC):
@@ -23,6 +30,8 @@ class BaseTranslator(ABC):
         batch_num: int,
         target_language: TargetLanguage,
         update_callback: Optional[Callable],
+        enhanced_context: bool = False,
+        glossary_text: str = "",
     ):
         self.thread_num = thread_num
         self.batch_num = batch_num
@@ -31,6 +40,13 @@ class BaseTranslator(ABC):
         self.update_callback = update_callback
         self.executor = None
         self._cache = get_translate_cache()
+
+        # Enhanced-context state (full transcript reference + glossary).
+        self.enhanced_context = enhanced_context
+        self.glossary_text = glossary_text or ""
+        self.full_context = ""
+        self.glossary: Dict[str, str] = {}
+        self._enhanced_signature = ""
 
         self._init_thread_pool()
 
@@ -50,6 +66,9 @@ class BaseTranslator(ABC):
                 for i, seg in enumerate(asr_data.segments, 1)
             ]
 
+            # 准备增强上下文（全文参考 + 术语表）
+            self._prepare_enhanced_context(translate_data_list)
+
             # 分批处理字幕
             chunks = self._split_chunks(translate_data_list)
 
@@ -65,6 +84,96 @@ class BaseTranslator(ABC):
         except Exception as e:
             logger.error(f"Translation failed: {str(e)}")
             raise RuntimeError(f"Translation failed: {str(e)}")
+
+    def _prepare_enhanced_context(
+        self, translate_data_list: List[SubtitleProcessData]
+    ) -> None:
+        """Build the full-transcript reference and glossary when enabled."""
+        if not self.enhanced_context:
+            self.full_context = ""
+            self.glossary = {}
+            self._enhanced_signature = ""
+            return
+
+        reference = "\n".join(
+            f"{item.index}. {item.original_text}" for item in translate_data_list
+        )
+        original_length = len(reference)
+        if original_length > MAX_REFERENCE_CHARS:
+            # Keep both ends so late batches still see nearby context; align
+            # cuts to line boundaries and mark the omission explicitly.
+            half = MAX_REFERENCE_CHARS // 2
+            head = reference[:half]
+            tail = reference[-half:]
+            head = head.rsplit("\n", 1)[0] if "\n" in head else head
+            tail = tail.split("\n", 1)[-1] if "\n" in tail else tail
+            reference = f"{head}\n[...reference truncated...]\n{tail}"
+            logger.warning(
+                "Transcript reference truncated from %d to %d chars",
+                original_length,
+                len(reference),
+            )
+        self.full_context = reference
+
+        self.glossary = self._parse_manual_glossary(self.glossary_text)
+        # Manual entries take precedence over auto-extracted ones.
+        for source, target in self._extract_glossary(translate_data_list).items():
+            self.glossary.setdefault(source, target)
+
+        self._enhanced_signature = self._compute_enhanced_signature()
+        logger.info(
+            "Enhanced context enabled: %d glossary terms, %d chars reference",
+            len(self.glossary),
+            len(self.full_context),
+        )
+
+    def _compute_enhanced_signature(self) -> str:
+        """Hash the effective reference and glossary for cache invalidation."""
+        payload = json.dumps(
+            {
+                "context": self.full_context,
+                "glossary": sorted(self.glossary.items()),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _parse_manual_glossary(text: str) -> Dict[str, str]:
+        """Parse a user-maintained glossary (one ``source=target`` per line)."""
+        glossary: Dict[str, str] = {}
+        if not isinstance(text, str):
+            return glossary
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            positions = [
+                (line.find(separator), separator)
+                for separator in ("=>", "=", "\t")
+                if line.find(separator) >= 0
+            ]
+            if not positions:
+                continue
+            index, separator = min(positions, key=lambda item: item[0])
+            source = line[:index].strip()
+            target = line[index + len(separator) :].strip()
+            if source and target:
+                glossary[source] = target
+                if len(glossary) >= MAX_MANUAL_GLOSSARY_TERMS:
+                    logger.warning(
+                        "Manual glossary truncated at %d terms",
+                        MAX_MANUAL_GLOSSARY_TERMS,
+                    )
+                    break
+        return glossary
+
+    def _extract_glossary(
+        self, translate_data_list: List[SubtitleProcessData]
+    ) -> Dict[str, str]:
+        """Auto-extract terminology from the full transcript (LLM subclasses)."""
+        return {}
 
     def _split_chunks(
         self, translate_data_list: List[SubtitleProcessData]
