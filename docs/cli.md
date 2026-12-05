@@ -381,6 +381,8 @@ videocaptioner config init --non-interactive --profile dubbing \
 api_key = "sk-xxx"
 api_base = "https://api.openai.com/v1"
 model = "gpt-4o-mini"
+reasoning_effort = "auto"    # auto/minimal/low/medium/high
+structured_output = false    # 要求模型以 JSON 对象返回
 
 [transcribe]
 asr = "bijian"
@@ -400,6 +402,11 @@ timing = "balanced"
 audio_mode = "replace"
 tts_workers = 5
 ```
+
+`reasoning_effort` 与 `structured_output` 会应用到所有 LLM 调用（断句、优化、翻译、术语抽取）：
+
+- `reasoning_effort`：思考强度。`auto` 不发送该参数；部分模型支持 `minimal`/`low`/`medium`/`high`。服务不支持时会自动回退。
+- `structured_output`：请求 `response_format={"type":"json_object"}`；若提示词未要求 JSON，会追加一句提醒。服务不支持该参数时会自动去掉并重试。
 
 运行 `videocaptioner config show` 查看完整配置项。
 

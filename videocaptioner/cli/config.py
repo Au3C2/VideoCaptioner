@@ -66,6 +66,8 @@ DEFAULTS: Dict[str, Any] = {
         "api_key": "",
         "api_base": "https://api.openai.com/v1",
         "model": "gpt-4o-mini",
+        "reasoning_effort": "auto",
+        "structured_output": False,
     },
     "whisper_api": {
         "api_key": "",

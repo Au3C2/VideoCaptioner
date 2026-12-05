@@ -18,6 +18,7 @@ from tenacity import (
 from videocaptioner.core.utils.cache import get_llm_cache, memoize
 from videocaptioner.core.utils.logger import setup_logger
 
+from .options import get_llm_options
 from .request_logger import create_logging_http_client, log_llm_response
 
 _global_client: Optional[OpenAI] = None
@@ -80,6 +81,33 @@ def before_sleep_log(retry_state: RetryCallState) -> None:
     )
 
 
+def _ensure_json_instruction(messages: List[dict]) -> List[dict]:
+    """Append a JSON-output reminder when structured output is enabled.
+
+    Returns a new list so the caller's messages and cache keys stay unchanged.
+    """
+    if not messages:
+        return messages
+    first = dict(messages[0])
+    content = str(first.get("content", ""))
+    if "json" in content.lower():
+        return messages
+    first["content"] = content.rstrip() + "\n\nRespond with a single JSON object."
+    return [first, *messages[1:]]
+
+
+def _create_completion(
+    messages: List[dict], model: str, temperature: float, request_kwargs: dict
+) -> Any:
+    client = get_llm_client()
+    return client.chat.completions.create(
+        model=model,
+        messages=messages,  # pyright: ignore[reportArgumentType]
+        temperature=temperature,
+        **request_kwargs,
+    )
+
+
 @retry(
     stop=stop_after_attempt(10),
     wait=wait_random_exponential(multiplier=1, min=5, max=60),
@@ -90,17 +118,39 @@ def _call_llm_api(
     messages: List[dict],
     model: str,
     temperature: float = 1,
+    reasoning_effort: str = "auto",
+    structured_output: bool = False,
     **kwargs: Any,
 ) -> Any:
     """实际调用 LLM API（带重试）"""
-    client = get_llm_client()
+    request_kwargs = dict(kwargs)
+    if reasoning_effort and reasoning_effort != "auto":
+        request_kwargs["reasoning_effort"] = reasoning_effort
 
-    response = client.chat.completions.create(
-        model=model,
-        messages=messages,  # pyright: ignore[reportArgumentType]
-        temperature=temperature,
-        **kwargs,
-    )
+    request_messages = messages
+    if structured_output:
+        request_kwargs["response_format"] = {"type": "json_object"}
+        request_messages = _ensure_json_instruction(messages)
+
+    try:
+        response = _create_completion(
+            request_messages, model, temperature, request_kwargs
+        )
+    except openai.BadRequestError as exc:
+        # Some OpenAI-compatible servers reject these optional parameters.
+        text = str(exc).lower()
+        dropped = False
+        if "response_format" in request_kwargs and "response_format" in text:
+            request_kwargs.pop("response_format")
+            dropped = True
+        if "reasoning_effort" in request_kwargs and "reasoning_effort" in text:
+            request_kwargs.pop("reasoning_effort")
+            dropped = True
+        if not dropped:
+            raise
+        response = _create_completion(
+            request_messages, model, temperature, request_kwargs
+        )
 
     # 记录响应内容
     log_llm_response(response)
@@ -109,14 +159,23 @@ def _call_llm_api(
 
 
 @memoize(get_llm_cache(), expire=3600, typed=True)
-def call_llm(
+def _cached_call_llm(
     messages: List[dict],
     model: str,
-    temperature: float = 1,
+    temperature: float,
+    reasoning_effort: str,
+    structured_output: bool,
     **kwargs: Any,
 ) -> Any:
-    """Call LLM API with automatic caching."""
-    response = _call_llm_api(messages, model, temperature, **kwargs)
+    """Cached LLM call; options are part of the cache key."""
+    response = _call_llm_api(
+        messages,
+        model,
+        temperature,
+        reasoning_effort=reasoning_effort,
+        structured_output=structured_output,
+        **kwargs,
+    )
 
     if not (
         response
@@ -129,3 +188,21 @@ def call_llm(
         raise ValueError("Invalid OpenAI API response: empty choices or content")
 
     return response
+
+
+def call_llm(
+    messages: List[dict],
+    model: str,
+    temperature: float = 1,
+    **kwargs: Any,
+) -> Any:
+    """Call LLM API with automatic caching and configured request options."""
+    reasoning_effort, structured_output = get_llm_options()
+    return _cached_call_llm(
+        messages,
+        model,
+        temperature,
+        reasoning_effort,
+        structured_output,
+        **kwargs,
+    )

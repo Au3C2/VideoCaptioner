@@ -640,7 +640,19 @@ def _load_config(args: argparse.Namespace) -> dict:
             output.warn(f"Config file not found: {config_path}, using defaults")
             config_path = None
     cli_overrides = _build_cli_overrides(args)
-    return build_config(cli_overrides=cli_overrides, config_path=config_path)
+    config = build_config(cli_overrides=cli_overrides, config_path=config_path)
+
+    # Expose request options so every call_llm uses the latest CLI config.
+    from videocaptioner.cli.config import get as get_config_value
+    from videocaptioner.core.llm import register_llm_options_provider
+
+    register_llm_options_provider(
+        lambda: (
+            get_config_value(config, "llm.reasoning_effort", "auto"),
+            bool(get_config_value(config, "llm.structured_output", False)),
+        )
+    )
+    return config
 
 
 def _run_transcribe(args: argparse.Namespace) -> int:

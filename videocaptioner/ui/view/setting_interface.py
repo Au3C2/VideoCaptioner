@@ -414,6 +414,25 @@ class SettingInterface(ScrollArea):
                 "model": model_card,
             }
 
+        # 请求选项：思考强度与结构化输出
+        self.reasoningEffortCard = ComboBoxSettingCard(
+            cfg.llm_reasoning_effort,
+            FIF.ROBOT,
+            self.tr("思考强度"),
+            self.tr("部分模型支持；auto 表示不指定，由服务端决定"),
+            texts=["auto", "minimal", "low", "medium", "high"],
+            parent=self.llmGroup,
+        )
+        self.reasoningEffortCard.comboBox.setMinimumWidth(150)
+
+        self.structuredOutputCard = SwitchSettingCard(
+            FIF.CODE,
+            self.tr("结构化输出"),
+            self.tr("要求模型以 JSON 对象返回；不支持该参数的服务会自动回退"),
+            cfg.llm_structured_output,
+            self.llmGroup,
+        )
+
         # 创建检查连接卡片
         self.checkLLMConnectionCard = PushSettingCard(
             self.tr("检查连接"),
@@ -425,6 +444,16 @@ class SettingInterface(ScrollArea):
 
         # 初始化显示状态
         self.__onLLMServiceChanged(self.llmServiceCard.comboBox.currentText())
+
+        # 让所有 LLM 请求读取最新的请求选项
+        from videocaptioner.core.llm import register_llm_options_provider
+
+        register_llm_options_provider(
+            lambda: (
+                cfg.llm_reasoning_effort.value,
+                cfg.llm_structured_output.value,
+            )
+        )
 
     def __createASRServiceCards(self):
         """创建 Whisper API 配置卡片"""
@@ -610,6 +639,8 @@ class SettingInterface(ScrollArea):
         for config in self.llm_service_configs.values():
             for card in config["cards"]:
                 self.llmGroup.addSettingCard(card)
+        self.llmGroup.addSettingCard(self.reasoningEffortCard)
+        self.llmGroup.addSettingCard(self.structuredOutputCard)
         self.llmGroup.addSettingCard(self.checkLLMConnectionCard)
 
         # 将所有组添加到布局

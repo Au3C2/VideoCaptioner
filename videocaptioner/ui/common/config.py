@@ -89,6 +89,17 @@ class Config(QConfig):
     openai_api_key = ConfigItem("LLM", "OpenAI_API_Key", "")
     openai_api_base = ConfigItem("LLM", "OpenAI_API_Base", "https://api.openai.com/v1")
 
+    # Request options shared by every provider/model
+    llm_reasoning_effort = OptionsConfigItem(
+        "LLM",
+        "ReasoningEffort",
+        "auto",
+        OptionsValidator(["auto", "minimal", "low", "medium", "high"]),
+    )
+    llm_structured_output = ConfigItem(
+        "LLM", "StructuredOutput", False, BoolValidator()
+    )
+
     silicon_cloud_model = ConfigItem("LLM", "SiliconCloud_Model", "gpt-4o-mini")
     silicon_cloud_api_key = ConfigItem("LLM", "SiliconCloud_API_Key", "")
     silicon_cloud_api_base = ConfigItem(
