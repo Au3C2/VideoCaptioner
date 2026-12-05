@@ -32,6 +32,7 @@ from videocaptioner.core.entities import (
     VideoQualityEnum,
     WhisperModelEnum,
 )
+from videocaptioner.core.llm import REASONING_EFFORT_CHOICES
 from videocaptioner.core.translate.types import TargetLanguage
 from videocaptioner.core.utils.platform_utils import get_available_transcribe_models
 
@@ -88,6 +89,17 @@ class Config(QConfig):
     openai_model = ConfigItem("LLM", "OpenAI_Model", "gpt-4o-mini")
     openai_api_key = ConfigItem("LLM", "OpenAI_API_Key", "")
     openai_api_base = ConfigItem("LLM", "OpenAI_API_Base", "https://api.openai.com/v1")
+
+    # Request options shared by every provider/model
+    llm_reasoning_effort = OptionsConfigItem(
+        "LLM",
+        "ReasoningEffort",
+        "auto",
+        OptionsValidator(list(REASONING_EFFORT_CHOICES)),
+    )
+    llm_structured_output = ConfigItem(
+        "LLM", "StructuredOutput", False, BoolValidator()
+    )
 
     silicon_cloud_model = ConfigItem("LLM", "SiliconCloud_Model", "gpt-4o-mini")
     silicon_cloud_api_key = ConfigItem("LLM", "SiliconCloud_API_Key", "")

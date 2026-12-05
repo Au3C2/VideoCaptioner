@@ -30,6 +30,7 @@ Based on your analysis, rewrite the translation to sound completely natural in $
 </instructions>
 
 <output_format>
+Return a valid JSON object, one entry per subtitle number:
 {
 "1": {
 "initial_translation": "<<< First translation >>>",

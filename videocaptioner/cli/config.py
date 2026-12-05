@@ -66,6 +66,8 @@ DEFAULTS: Dict[str, Any] = {
         "api_key": "",
         "api_base": "https://api.openai.com/v1",
         "model": "gpt-4o-mini",
+        "reasoning_effort": "auto",
+        "structured_output": False,
     },
     "whisper_api": {
         "api_key": "",
@@ -244,9 +246,9 @@ def _parse_value(raw: str, key: str) -> Any:
     # Infer type from defaults
     default_val = _get_nested(DEFAULTS, key)
     if isinstance(default_val, bool):
-        if raw.lower() in ("true", "1", "yes"):
+        if raw.lower() in ("true", "1", "yes", "on"):
             return True
-        if raw.lower() in ("false", "0", "no"):
+        if raw.lower() in ("false", "0", "no", "off"):
             return False
         raise ValueError(f"Expected boolean for '{key}', got '{raw}' (use true/false)")
     if isinstance(default_val, int):

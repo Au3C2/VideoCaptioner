@@ -640,7 +640,33 @@ def _load_config(args: argparse.Namespace) -> dict:
             output.warn(f"Config file not found: {config_path}, using defaults")
             config_path = None
     cli_overrides = _build_cli_overrides(args)
-    return build_config(cli_overrides=cli_overrides, config_path=config_path)
+    config = build_config(cli_overrides=cli_overrides, config_path=config_path)
+
+    # Expose request options so every call_llm uses the latest CLI config.
+    from videocaptioner.cli.config import get as get_config_value
+    from videocaptioner.core.llm import (
+        REASONING_EFFORT_CHOICES,
+        register_llm_options_provider,
+    )
+
+    effort = str(
+        get_config_value(config, "llm.reasoning_effort", "auto") or "auto"
+    ).strip()
+    if effort not in REASONING_EFFORT_CHOICES:
+        import logging
+
+        logging.getLogger("videocaptioner.cli").warning(
+            "Invalid llm.reasoning_effort '%s'; falling back to auto", effort
+        )
+        effort = "auto"
+    structured_raw = get_config_value(config, "llm.structured_output", False)
+    structured = (
+        structured_raw
+        if isinstance(structured_raw, bool)
+        else str(structured_raw).strip().lower() in ("1", "true", "yes", "on")
+    )
+    register_llm_options_provider(lambda: (effort, structured))
+    return config
 
 
 def _run_transcribe(args: argparse.Namespace) -> int:

@@ -203,6 +203,10 @@ class BaseTranslator(ABC):
             try:
                 result = future.result()
                 translated_list.extend(result)
+                # Successful sub-batches may still contain untranslated items.
+                failed_count += sum(
+                    1 for item in result if not (item.translated_text or "").strip()
+                )
             except Exception as e:
                 logger.error(f"Translation chunk failed: {e}")
                 failed_count += len(future_to_chunk[future])
@@ -231,29 +235,74 @@ class BaseTranslator(ABC):
     def _safe_translate_chunk(
         self, chunk: List[SubtitleProcessData]
     ) -> List[SubtitleProcessData]:
-        """安全的翻译块"""
+        """Translate a chunk with cache and batch-splitting retry."""
         try:
-            cache_key = self._get_cache_key(chunk)
-            try:
-                cached_result = self._cache.get(cache_key, default=None)
-            except Exception:
-                # Graceful degradation: corrupted cache (e.g. old pickle from app→videocaptioner rename)
-                cached_result = None
-                self._cache.delete(cache_key)
-            if cached_result is not None:
-                return cached_result
-
-            result = self._translate_chunk(chunk)
-
-            if self.update_callback:
-                self.update_callback(result)
-
-            self._cache.set(cache_key, result, expire=86400 * 7)
-            return result
-
+            return self._translate_chunk_cached(chunk)
         except Exception as e:
             logger.exception(f"Translation failed: {str(e)}")
             raise
+
+    def _is_retryable_chunk_error(self, exc: Exception) -> bool:
+        """Whether splitting the chunk could recover from this error."""
+        return True
+
+    def _translate_chunk_cached(
+        self, chunk: List[SubtitleProcessData]
+    ) -> List[SubtitleProcessData]:
+        """Cached translation; on recoverable failure, split the chunk.
+
+        A failing batch is recursively halved until it succeeds or reaches a
+        single item. Successful sub-batches are cached individually and the
+        rest of the task keeps going, so one bad line cannot fail the whole
+        video.
+        """
+        cache_key = self._get_cache_key(chunk)
+        try:
+            cached_result = self._cache.get(cache_key, default=None)
+        except Exception:
+            # Graceful degradation: corrupted cache (e.g. old pickle from app→videocaptioner rename)
+            cached_result = None
+            self._cache.delete(cache_key)
+        if cached_result is not None:
+            return cached_result
+
+        try:
+            result = self._translate_chunk(chunk)
+        except Exception as exc:
+            if not self._is_retryable_chunk_error(exc):
+                raise
+            if len(chunk) <= 1:
+                # Keep the single item untranslated; sibling batches continue.
+                logger.warning(
+                    "Translation item %d failed: %s", chunk[0].index, exc
+                )
+                return list(chunk)
+            if not self.is_running:
+                raise
+            logger.warning(
+                "Translation chunk of %d items failed (%s); splitting into "
+                "smaller batches",
+                len(chunk),
+                exc,
+            )
+            mid = len(chunk) // 2
+            left = (
+                self._translate_chunk_cached(chunk[:mid])
+                if self.is_running
+                else chunk[:mid]
+            )
+            right = (
+                self._translate_chunk_cached(chunk[mid:])
+                if self.is_running
+                else chunk[mid:]
+            )
+            return left + right
+
+        if self.update_callback:
+            self.update_callback(result)
+
+        self._cache.set(cache_key, result, expire=86400 * 7)
+        return result
 
     @staticmethod
     def _set_segments_translated_text(
