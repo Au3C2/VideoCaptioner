@@ -127,10 +127,12 @@ class BatchProcessThread(QThread):
                 MAX_RETRIES,
                 error,
             )
-            threading.Timer(
-                RETRY_DELAY_SECONDS,
-                lambda: self.task_queue.put(batch_task),
-            ).start()
+            def _requeue() -> None:
+                # A stopped batch must not pick up stale retries later.
+                if self.is_running and batch_task.status == BatchTaskStatus.WAITING:
+                    self.task_queue.put(batch_task)
+
+            threading.Timer(RETRY_DELAY_SECONDS, _requeue).start()
             return
         batch_task.status = BatchTaskStatus.FAILED
         batch_task.error_message = error
