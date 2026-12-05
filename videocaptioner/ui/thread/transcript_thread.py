@@ -31,13 +31,13 @@ def _tracked_stage(stage: str, semaphore: threading.Semaphore, file_name: str):
         with _stage_lock:
             _stage_active[stage] += 1
             active = _stage_active[stage]
-        logger.info(
-            "Stage enter: %s file=%s active=%d",
-            stage,
-            file_name,
-            active,
-        )
         try:
+            logger.info(
+                "Stage enter: %s file=%s active=%d",
+                stage,
+                file_name,
+                active,
+            )
             yield
         finally:
             with _stage_lock:

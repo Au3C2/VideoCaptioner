@@ -15,13 +15,13 @@ def setup_logger(
     console_output: bool = True,
 ) -> logging.Logger:
     """
-    创建并配置一个日志记录器，INFO级别使用简化格式。
+    创建并配置一个日志记录器，所有级别均使用详细格式。
 
     参数:
     - name: 日志记录器的名称
     - level: 日志级别
     - info_fmt: INFO级别的日志格式字符串
-    - default_fmt: 其他级别的日志格式字符串
+    - default_fmt: 其他级别的日志格式字符串（当前与 info_fmt 相同）
     - datefmt: 时间格式字符串
     - log_file: 日志文件路径
     """
