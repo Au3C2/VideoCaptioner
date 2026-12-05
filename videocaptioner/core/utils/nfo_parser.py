@@ -6,6 +6,7 @@ translation model names and titles it should keep consistent.
 """
 
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Dict, List, Optional, Union
@@ -17,24 +18,30 @@ logger = setup_logger("nfo_parser")
 # Safety limits: NFO metadata is untrusted and is repeated in every LLM batch.
 _MAX_NFO_BYTES = 5 * 1024 * 1024
 _MAX_TITLE_LEN = 200
+_MAX_ACTOR_LEN = 100
 _MAX_ACTORS = 20
 
 # Encodings tried in order when an NFO has no explicit XML declaration.
 _FALLBACK_ENCODINGS = ("utf-8-sig", "utf-8", "gbk", "gb18030")
 
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
-_ANGLE_BRACKETS = re.compile(r"[<>]")
-
 
 def _sanitize(text: str) -> str:
-    """Strip control characters and angle brackets, then collapse whitespace.
+    """Remove invisible control/format characters and angle brackets.
 
-    This keeps untrusted NFO text from breaking the prompt's XML-like
-    sections (``<terminology_and_requirements>`` etc.).
+    Stripping angle brackets keeps untrusted NFO text from breaking the
+    prompt's XML-like sections (``<terminology_and_requirements>`` etc.).
+    Unicode category ``C`` covers C0/C1 controls, zero-width and bidi
+    formatting characters that would otherwise slip into the prompt.
     """
-    text = _CONTROL_CHARS.sub(" ", text)
-    text = _ANGLE_BRACKETS.sub("", text)
-    return re.sub(r"\s+", " ", text).strip()
+    chars: List[str] = []
+    for char in text:
+        if unicodedata.category(char).startswith("C"):
+            chars.append(" ")
+        elif char in "<>":
+            continue
+        else:
+            chars.append(char)
+    return re.sub(r"\s+", " ", "".join(chars)).strip()
 
 
 def _load_root(path: Path) -> Optional[ET.Element]:
@@ -102,7 +109,7 @@ def parse_nfo_metadata(nfo_path: Union[str, Path]) -> Dict[str, object]:
         name = (actor.findtext("name") or "").strip()
         if not name:
             name = (actor.text or "").strip()
-        name = _sanitize(name)
+        name = _sanitize(name)[:_MAX_ACTOR_LEN]
         if name:
             actors.append(name)
 
@@ -132,7 +139,7 @@ def build_nfo_context(source_path: Optional[Union[str, Path]]) -> str:
     if not title and not actors:
         return ""
     if not title:
-        title = path.stem
+        title = _sanitize(path.stem)[:_MAX_TITLE_LEN]
 
     parts: List[str] = []
     if title:

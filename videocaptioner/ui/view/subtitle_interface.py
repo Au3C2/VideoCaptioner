@@ -883,9 +883,9 @@ class SubtitleInterface(QWidget):
         self.progress_bar.reset()
 
         file_name = Path(self.subtitle_path).name if self.subtitle_path else ""
-        source_path = ""
-        if self.task:
-            source_path = str(self.task.video_path or self.subtitle_path or "")
+        source_path = str(
+            (self.task.video_path if self.task else None) or self.subtitle_path or ""
+        )
         self._retranslate_thread = RetranslateThread(
             selected_data, config, file_name, source_path
         )

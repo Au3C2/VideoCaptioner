@@ -102,6 +102,33 @@ class TestParseNfoMetadata:
         nfo.write_bytes(content.encode("utf-16"))
         assert parse_nfo_metadata(nfo)["title"] == "标题"
 
+    def test_utf32_nfo(self, tmp_path):
+        nfo = tmp_path / "a.nfo"
+        content = (
+            '<?xml version="1.0" encoding="UTF-32"?>'
+            "<movie><title>标题</title></movie>"
+        )
+        nfo.write_bytes(content.encode("utf-32"))
+        assert parse_nfo_metadata(nfo)["title"] == "标题"
+
+    def test_oversized_nfo_skipped(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "videocaptioner.core.utils.nfo_parser._MAX_NFO_BYTES", 10
+        )
+        nfo = tmp_path / "a.nfo"
+        _write(nfo, "<movie><title>X</title></movie>")
+        assert parse_nfo_metadata(nfo) == {}
+
+    def test_actor_name_truncated(self, tmp_path):
+        nfo = tmp_path / "a.nfo"
+        _write(nfo, "<movie><actor><name>" + "a" * 200 + "</name></actor></movie>")
+        assert len(parse_nfo_metadata(nfo)["actors"][0]) == 100
+
+    def test_invisible_chars_stripped(self, tmp_path):
+        nfo = tmp_path / "a.nfo"
+        _write(nfo, "<movie><title>A\u200bB</title></movie>")
+        assert "\u200b" not in parse_nfo_metadata(nfo)["title"]
+
     def test_title_truncated(self, tmp_path):
         nfo = tmp_path / "a.nfo"
         _write(nfo, "<movie><title>" + "x" * 500 + "</title></movie>")
@@ -147,6 +174,12 @@ class TestBuildNfoContext:
         video = tmp_path / "MIDA-849.mp4"
         video.write_bytes(b"")
         _write(tmp_path / "MIDA-849.nfo", "<movie><title>unclosed")
+        assert build_nfo_context(video) == ""
+
+    def test_empty_when_no_metadata(self, tmp_path):
+        video = tmp_path / "MIDA-849.mp4"
+        video.write_bytes(b"")
+        _write(tmp_path / "MIDA-849.nfo", "<movie/>")
         assert build_nfo_context(video) == ""
 
     def test_title_falls_back_to_stem(self, tmp_path):

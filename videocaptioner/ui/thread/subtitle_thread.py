@@ -352,11 +352,10 @@ class RetranslateThread(QThread):
             # 注入同名 NFO 元数据（仅 LLM 翻译）
             custom_prompt = ""
             if config.translator_service == TranslatorServiceEnum.OPENAI and self.source_path:
-                context_info = f'The subtitles below are from a file named "{self.file_name}". Use this context to improve accuracy if needed.\n'
                 nfo_context = build_nfo_context(self.source_path)
                 if nfo_context:
-                    context_info += nfo_context + "\n"
-                custom_prompt = context_info
+                    context_info = f'The subtitles below are from a file named "{self.file_name}". Use this context to improve accuracy if needed.\n'
+                    custom_prompt = context_info + nfo_context + "\n"
 
             # 创建翻译器并翻译
             translator = create_translator_from_config(
