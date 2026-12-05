@@ -86,6 +86,17 @@ class BatchProcessThread(QThread):
         # Mark RUNNING before any check so a failure in _is_completed still
         # routes through the normal error/retry path instead of being dropped.
         batch_task.status = BatchTaskStatus.RUNNING
+        running = sum(
+            1
+            for t in self.current_tasks.values()
+            if t.status == BatchTaskStatus.RUNNING
+        )
+        logger.info(
+            "Batch task started: %s (running %d/%d)",
+            batch_task.file_path,
+            running,
+            self.max_concurrent_tasks,
+        )
         try:
             if self._is_completed(batch_task):
                 logger.info("Skipping completed task: %s", batch_task.file_path)
@@ -218,6 +229,7 @@ class BatchProcessThread(QThread):
         """完成信号包装器"""
         if batch_task.status == BatchTaskStatus.CANCELLED:
             return
+        logger.info("Batch task finished: %s", batch_task.file_path)
         batch_task.status = BatchTaskStatus.COMPLETED
         batch_task.progress = 100
         self.task_completed.emit(batch_task.file_path)
