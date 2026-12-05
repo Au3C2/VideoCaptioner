@@ -114,6 +114,7 @@ class ChunkedASR:
         # Decode from the file path; only read bytes as a fallback.
         try:
             audio = AudioSegment.from_file(self.audio_path)
+            logger.info("Audio decoded directly from path (no pre-read)")
         except Exception:
             logger.warning(
                 "Failed to load audio by path, falling back to in-memory bytes"

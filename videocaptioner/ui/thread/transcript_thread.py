@@ -2,6 +2,7 @@ import datetime
 import os
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 from PyQt5.QtCore import QThread, pyqtSignal
@@ -17,6 +18,30 @@ logger = setup_logger("transcript_thread")
 # runs one at a time; audio extraction is limited to half the CPU count.
 _ASR_SEMAPHORE = threading.Semaphore(1)
 _FFMPEG_SEMAPHORE = threading.Semaphore(max(1, (os.cpu_count() or 2) // 2))
+
+# Active counters (guarded by _stage_lock) make concurrency observable in logs.
+_stage_lock = threading.Lock()
+_stage_active = {"ffmpeg": 0, "asr": 0}
+
+
+@contextmanager
+def _tracked_stage(stage: str, semaphore: threading.Semaphore, file_name: str):
+    """Acquire a stage semaphore and log active tasks for verification."""
+    with semaphore:
+        with _stage_lock:
+            _stage_active[stage] += 1
+            active = _stage_active[stage]
+        logger.info(
+            "Stage enter: %s file=%s active=%d",
+            stage,
+            file_name,
+            active,
+        )
+        try:
+            yield
+        finally:
+            with _stage_lock:
+                _stage_active[stage] -= 1
 
 
 class TranscriptThread(QThread):
@@ -102,7 +127,7 @@ class TranscriptThread(QThread):
             # 转换音频文件
             # 获取选中的音轨索引（如果有）
             audio_track_index = self.task.selected_audio_track_index
-            with _FFMPEG_SEMAPHORE:
+            with _tracked_stage("ffmpeg", _FFMPEG_SEMAPHORE, video_path.name):
                 is_success = video2audio(
                     str(video_path),
                     output=temp_audio_path,
@@ -116,7 +141,7 @@ class TranscriptThread(QThread):
             logger.info("开始语音转录")
 
             # 进行转录（ASR 阶段串行，避免并发任务争抢 GPU/CPU）
-            with _ASR_SEMAPHORE:
+            with _tracked_stage("asr", _ASR_SEMAPHORE, video_path.name):
                 asr_data = transcribe(
                     temp_audio_path,
                     self.task.transcribe_config,

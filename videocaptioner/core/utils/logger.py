@@ -8,8 +8,8 @@ from ...config import LOG_LEVEL, LOG_PATH
 def setup_logger(
     name: str,
     level: int = LOG_LEVEL,
-    info_fmt: str = "%(message)s",  # INFO级别使用简化格式
-    default_fmt: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s",  # 其他级别使用详细格式
+    info_fmt: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s",  # 所有级别使用详细格式，便于追溯
+    default_fmt: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s",  # fallback
     datefmt: str = "%Y-%m-%d %H:%M:%S",
     log_file: str = str(LOG_PATH / "app.log"),
     console_output: bool = True,

@@ -125,6 +125,10 @@ class SubtitleThread(QThread):
             if self.task.asr_data is not None:
                 # Copy before the in-place split/optimize stages so the
                 # transcription task keeps its original result intact.
+                logger.info(
+                    "Transcript reuse: in-memory (%d segments)",
+                    len(self.task.asr_data.segments),
+                )
                 asr_data = ASRData.from_json(self.task.asr_data.to_json())
             if asr_data is None:
                 asr_data = ASRData.from_subtitle_file(subtitle_path)

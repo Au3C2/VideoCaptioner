@@ -33,9 +33,21 @@ def _get_or_create_model(model_path: str, device: str, compute_type: str) -> Any
     with _MODEL_CACHE_LOCK:
         cached = _MODEL_CACHE.get(key)
         if cached is not None:
+            logger.info(
+                "ASR model cache hit: %s device=%s compute=%s",
+                model_path,
+                device,
+                compute_type,
+            )
             return cached
         from faster_whisper import WhisperModel
 
+        logger.info(
+            "ASR model cache miss, loading: %s device=%s compute=%s",
+            model_path,
+            device,
+            compute_type,
+        )
         model = WhisperModel(model_path, device=device, compute_type=compute_type)
         if len(_MODEL_CACHE) >= _MODEL_CACHE_MAX:
             _MODEL_CACHE.clear()
