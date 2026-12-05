@@ -1,8 +1,9 @@
 import hashlib
 import shutil
 import tempfile
+import threading
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from videocaptioner.config import MODEL_PATH
 
@@ -18,6 +19,34 @@ logger = setup_logger("faster_whisper")
 MODEL_REPO_IDS = {
     "kotoba-whisper-v2.0-faster": "kotoba-tech/kotoba-whisper-v2.0-faster",
 }
+
+# Process-wide model cache so batch jobs reuse the loaded CTranslate2 model
+# instead of reloading it (and reallocating GPU memory) for every file.
+_MODEL_CACHE: Dict[Tuple[str, str, str], Any] = {}
+_MODEL_CACHE_LOCK = threading.Lock()
+_MODEL_CACHE_MAX = 1
+
+
+def _get_or_create_model(model_path: str, device: str, compute_type: str) -> Any:
+    """Return a cached WhisperModel for the given path/device/compute type."""
+    key = (model_path, device, compute_type)
+    with _MODEL_CACHE_LOCK:
+        cached = _MODEL_CACHE.get(key)
+        if cached is not None:
+            return cached
+        from faster_whisper import WhisperModel
+
+        model = WhisperModel(model_path, device=device, compute_type=compute_type)
+        if len(_MODEL_CACHE) >= _MODEL_CACHE_MAX:
+            _MODEL_CACHE.clear()
+        _MODEL_CACHE[key] = model
+        return model
+
+
+def clear_model_cache() -> None:
+    """Release cached models (used by tests and explicit cleanup)."""
+    with _MODEL_CACHE_LOCK:
+        _MODEL_CACHE.clear()
 
 
 def _format_timestamp(seconds: float) -> str:
@@ -174,16 +203,12 @@ class FasterWhisperASR(BaseASR):
         return filtered_segments
 
     def _load_model(self) -> Any:
-        """Load the CTranslate2 model lazily via the Python API."""
+        """Load the CTranslate2 model, reusing the process-wide cache."""
         if self.model is None:
-            from faster_whisper import WhisperModel
-
-            # CTranslate2 natively supports "auto"; pass it through unchanged.
-            # Use float16 for explicit CUDA, otherwise int8.
             device = self.device
             compute_type = "float16" if self.device == "cuda" else "int8"
-            self.model = WhisperModel(
-                self.local_model_path, device=device, compute_type=compute_type
+            self.model = _get_or_create_model(
+                self.local_model_path, device, compute_type
             )
         return self.model
 

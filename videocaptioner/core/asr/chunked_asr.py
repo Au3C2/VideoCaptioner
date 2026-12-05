@@ -71,9 +71,9 @@ class ChunkedASR:
         self.chunk_overlap_ms = chunk_overlap * MS_PER_SECOND
         self.chunk_concurrency = chunk_concurrency
 
-        # Reading完整音频文件（用于分块）
-        with open(audio_path, "rb") as f:
-            self.file_binary = f.read()
+        # Audio is loaded lazily in _split_audio to avoid reading large files
+        # twice (once here and once when decoding).
+        self.file_binary: Optional[bytes] = None
 
     def run(self, callback: Optional[Callable[[int, str], None]] = None) -> ASRData:
         """执行分块转录
@@ -111,14 +111,15 @@ class ChunkedASR:
             List[(chunk_bytes, offset_ms), ...]
             每个元素包含音频块的字节数据和时间偏移（毫秒）
         """
-        # 从字节数据加载音频
-        if self.file_binary is None:
-            raise ValueError("file_binary is None, cannot split audio")
-
+        # Decode from the file path; only read bytes as a fallback.
         try:
             audio = AudioSegment.from_file(self.audio_path)
         except Exception:
-            logger.warning("Failed to load audio by path, falling back to in-memory bytes")
+            logger.warning(
+                "Failed to load audio by path, falling back to in-memory bytes"
+            )
+            with open(self.audio_path, "rb") as handle:
+                self.file_binary = handle.read()
             audio = AudioSegment.from_file(io.BytesIO(self.file_binary))
         total_duration_ms = len(audio)
 
