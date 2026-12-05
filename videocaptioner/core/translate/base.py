@@ -1,6 +1,8 @@
 """翻译器基类"""
 
 import atexit
+import hashlib
+import json
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, Dict, List, Optional
@@ -12,6 +14,10 @@ from videocaptioner.core.utils.cache import generate_cache_key, get_translate_ca
 from videocaptioner.core.utils.logger import setup_logger
 
 logger = setup_logger("subtitle_translator")
+
+# Upper bound for the read-only transcript reference injected into each batch.
+# Keeps requests within model context windows for high-text-volume videos.
+MAX_REFERENCE_CHARS = 30000
 
 
 class BaseTranslator(ABC):
@@ -39,6 +45,7 @@ class BaseTranslator(ABC):
         self.glossary_text = glossary_text or ""
         self.full_context = ""
         self.glossary: Dict[str, str] = {}
+        self._enhanced_signature = ""
 
         self._init_thread_pool()
 
@@ -84,37 +91,67 @@ class BaseTranslator(ABC):
         if not self.enhanced_context:
             self.full_context = ""
             self.glossary = {}
+            self._enhanced_signature = ""
             return
 
-        self.full_context = "\n".join(
+        reference = "\n".join(
             f"{item.index}. {item.original_text}" for item in translate_data_list
         )
+        if len(reference) > MAX_REFERENCE_CHARS:
+            logger.warning(
+                "Transcript reference truncated from %d to %d chars",
+                len(reference),
+                MAX_REFERENCE_CHARS,
+            )
+            reference = reference[:MAX_REFERENCE_CHARS]
+        self.full_context = reference
+
         self.glossary = self._parse_manual_glossary(self.glossary_text)
         # Manual entries take precedence over auto-extracted ones.
         for source, target in self._extract_glossary(translate_data_list).items():
             self.glossary.setdefault(source, target)
 
+        self._enhanced_signature = self._compute_enhanced_signature()
         logger.info(
             "Enhanced context enabled: %d glossary terms, %d chars reference",
             len(self.glossary),
             len(self.full_context),
         )
 
+    def _compute_enhanced_signature(self) -> str:
+        """Hash the effective reference and glossary for cache invalidation."""
+        payload = json.dumps(
+            {
+                "context": self.full_context,
+                "glossary": sorted(self.glossary.items()),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
     @staticmethod
     def _parse_manual_glossary(text: str) -> Dict[str, str]:
         """Parse a user-maintained glossary (one ``source=target`` per line)."""
         glossary: Dict[str, str] = {}
-        for line in (text or "").splitlines():
+        if not isinstance(text, str):
+            return glossary
+        for line in text.splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            for separator in ("=>", "=", "\t"):
-                if separator in line:
-                    source, target = line.split(separator, 1)
-                    source, target = source.strip(), target.strip()
-                    if source and target:
-                        glossary[source] = target
-                    break
+            positions = [
+                (line.find(separator), separator)
+                for separator in ("=>", "=", "\t")
+                if line.find(separator) >= 0
+            ]
+            if not positions:
+                continue
+            index, separator = min(positions, key=lambda item: item[0])
+            source = line[:index].strip()
+            target = line[index + len(separator) :].strip()
+            if source and target:
+                glossary[source] = target
         return glossary
 
     def _extract_glossary(

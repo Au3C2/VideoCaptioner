@@ -1,3 +1,4 @@
+from PyQt5.QtCore import QTimer
 from qfluentwidgets import (
     BodyLabel,
     MessageBoxBase,
@@ -60,7 +61,7 @@ class SubtitleSettingDialog(MessageBoxBase):
         )
 
         self.glossary_label = BodyLabel(
-            self.tr("术语表（可选，每行一条：原文=译文）"), self
+            self.tr("术语表（可选，仅增强上下文开启时生效；每行一条：原文=译文）"), self
         )
         self.glossary_edit = TextEdit(self)
         self.glossary_edit.setPlaceholderText(
@@ -68,7 +69,13 @@ class SubtitleSettingDialog(MessageBoxBase):
         )
         self.glossary_edit.setFixedHeight(90)
         self.glossary_edit.setText(cfg.glossary_text.value)
-        self.glossary_edit.textChanged.connect(self._on_glossary_changed)
+
+        # Debounce persistence so typing does not write settings on every key.
+        self._glossary_timer = QTimer(self)
+        self._glossary_timer.setSingleShot(True)
+        self._glossary_timer.setInterval(500)
+        self._glossary_timer.timeout.connect(self._save_glossary)
+        self.glossary_edit.textChanged.connect(self._glossary_timer.start)
 
         # 添加到布局
         self.viewLayout.addWidget(self.titleLabel)
@@ -89,6 +96,6 @@ class SubtitleSettingDialog(MessageBoxBase):
         self.yesButton.hide()
         self.cancelButton.setText(self.tr("关闭"))
 
-    def _on_glossary_changed(self) -> None:
-        """Persist the manual glossary when the text changes."""
+    def _save_glossary(self) -> None:
+        """Persist the manual glossary after typing settles."""
         qconfig.set(cfg.glossary_text, self.glossary_edit.toPlainText())

@@ -1,7 +1,7 @@
 """LLM 翻译器（使用 OpenAI）"""
 
-import hashlib
 import json
+import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import json_repair
@@ -12,6 +12,25 @@ from videocaptioner.core.prompts import get_prompt
 from videocaptioner.core.translate.base import BaseTranslator, SubtitleProcessData, logger
 from videocaptioner.core.translate.types import TargetLanguage
 from videocaptioner.core.utils.cache import generate_cache_key
+
+MAX_GLOSSARY_TERMS = 20
+
+
+def _escape_xml(text: str) -> str:
+    """Escape characters that would break XML-like prompt sections."""
+    return (
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    )
+
+
+def _term_present(term: str, text: str) -> bool:
+    """Match glossary terms, using word boundaries for ASCII terms."""
+    if not term:
+        return False
+    if term.isascii():
+        pattern = rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])"
+        return re.search(pattern, text, re.IGNORECASE) is not None
+    return term in text
 
 
 class LLMTranslator(BaseTranslator):
@@ -110,7 +129,7 @@ class LLMTranslator(BaseTranslator):
         """Extract terminology from the full transcript with one LLM call."""
         if not self.enhanced_context:
             return {}
-        full_text = "\n".join(
+        full_text = self.full_context or "\n".join(
             f"{item.index}. {item.original_text}" for item in translate_data_list
         )
         try:
@@ -123,13 +142,14 @@ class LLMTranslator(BaseTranslator):
                     {"role": "user", "content": full_text},
                 ],
                 model=self.model,
+                temperature=0,
             )
             parsed = json_repair.loads(response.choices[0].message.content.strip())
             if not isinstance(parsed, dict):
                 return {}
             return {
                 str(source).strip(): str(target).strip()
-                for source, target in parsed.items()
+                for source, target in list(parsed.items())[:MAX_GLOSSARY_TERMS]
                 if str(source).strip() and str(target).strip()
             }
         except Exception as exc:
@@ -145,7 +165,7 @@ class LLMTranslator(BaseTranslator):
         if self.full_context:
             parts.append(
                 "<full_transcript_reference>\n"
-                f"{self.full_context}\n"
+                f"{_escape_xml(self.full_context)}\n"
                 "</full_transcript_reference>\n"
                 "The full transcript above is for reference only. Do not translate "
                 "or repeat it. Translate only the current batch."
@@ -155,11 +175,12 @@ class LLMTranslator(BaseTranslator):
             relevant = {
                 source: target
                 for source, target in self.glossary.items()
-                if source and source in batch_text
+                if _term_present(source, batch_text)
             }
             if relevant:
                 lines = "\n".join(
-                    f"{source} => {target}" for source, target in relevant.items()
+                    f"{_escape_xml(source)} => {_escape_xml(target)}"
+                    for source, target in relevant.items()
                 )
                 parts.append(
                     "<glossary>\n"
@@ -293,8 +314,6 @@ class LLMTranslator(BaseTranslator):
         model = self.model
         enhanced = ""
         if self.enhanced_context:
-            glossary_hash = hashlib.md5(
-                (self.glossary_text or "").encode("utf-8")
-            ).hexdigest()[:8]
-            enhanced = f":enhanced:{glossary_hash}"
+            signature = self._enhanced_signature or "empty"
+            enhanced = f":enhanced:{signature[:16]}"
         return f"{class_name}:{chunk_key}:{lang}:{model}{enhanced}"

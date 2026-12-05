@@ -689,6 +689,12 @@ class SubtitleConfig:
             )
             lines.append(f"  Concurrency: {self.thread_num}")
             lines.append(f"  Batch Size: {self.batch_size}")
+            if self.translator_service == TranslatorServiceEnum.OPENAI:
+                glossary_mode = "manual+auto" if self.glossary_text else "auto"
+                lines.append(
+                    f"  Enhanced Context: {self.enhanced_context} "
+                    f"(glossary: {glossary_mode})"
+                )
 
         lines.append(f"Layout: {self.subtitle_layout.value}")
         lines.append("=" * 48)
