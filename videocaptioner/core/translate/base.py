@@ -18,6 +18,7 @@ logger = setup_logger("subtitle_translator")
 # Upper bound for the read-only transcript reference injected into each batch.
 # Keeps requests within model context windows for high-text-volume videos.
 MAX_REFERENCE_CHARS = 30000
+MAX_MANUAL_GLOSSARY_TERMS = 200
 
 
 class BaseTranslator(ABC):
@@ -103,7 +104,14 @@ class BaseTranslator(ABC):
                 len(reference),
                 MAX_REFERENCE_CHARS,
             )
-            reference = reference[:MAX_REFERENCE_CHARS]
+            # Keep both ends so late batches still see nearby context; align
+            # cuts to line boundaries and mark the omission explicitly.
+            half = MAX_REFERENCE_CHARS // 2
+            head = reference[:half]
+            tail = reference[-half:]
+            head = head.rsplit("\n", 1)[0] if "\n" in head else head
+            tail = tail.split("\n", 1)[-1] if "\n" in tail else tail
+            reference = f"{head}\n[...reference truncated...]\n{tail}"
         self.full_context = reference
 
         self.glossary = self._parse_manual_glossary(self.glossary_text)
@@ -152,6 +160,8 @@ class BaseTranslator(ABC):
             target = line[index + len(separator) :].strip()
             if source and target:
                 glossary[source] = target
+                if len(glossary) >= MAX_MANUAL_GLOSSARY_TERMS:
+                    break
         return glossary
 
     def _extract_glossary(

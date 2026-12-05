@@ -165,7 +165,12 @@ def run(args: Namespace, config: dict) -> int:
     # Enhanced-context translation (full transcript reference + glossary).
     enhanced_context = get(config, "subtitle.enhanced_context", False)
     glossary_text = get(config, "subtitle.glossary", "")
-    if enhanced_context and translator_service != "llm" and not quiet:
+    if (
+        enhanced_context
+        and need_translate
+        and translator_service != "llm"
+        and not quiet
+    ):
         output.warn(
             "Enhanced context only applies to the LLM translator; ignoring it."
         )

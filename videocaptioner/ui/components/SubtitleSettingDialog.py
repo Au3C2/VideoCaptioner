@@ -99,3 +99,9 @@ class SubtitleSettingDialog(MessageBoxBase):
     def _save_glossary(self) -> None:
         """Persist the manual glossary after typing settles."""
         qconfig.set(cfg.glossary_text, self.glossary_edit.toPlainText())
+
+    def reject(self) -> None:
+        """Flush pending glossary edits before the dialog closes."""
+        self._glossary_timer.stop()
+        self._save_glossary()
+        super().reject()

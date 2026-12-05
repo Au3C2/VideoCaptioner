@@ -51,6 +51,11 @@ class TestTermMatching:
         assert _term_present("MIDA", "MIDA-849") is True
         assert _term_present("MIDA", "MIDAS") is False
 
+    def test_short_ascii_is_case_sensitive(self):
+        assert _term_present("US", "give us a break") is False
+        assert _term_present("US", "the US army") is True
+        assert _term_present("IT", "It is fine") is False
+
     def test_cjk_substring(self):
         assert _term_present("川口", "川口さん") is True
 
@@ -76,6 +81,14 @@ class TestPromptAugmentation:
         prompt = translator._augment_prompt("BASE", {"1": "x"})
         assert "</full_transcript_reference>oops" not in prompt
         assert "&lt;/full_transcript_reference&gt;oops" in prompt
+
+    def test_glossary_ampersand_preserved(self):
+        translator = _make_translator(enhanced_context=True)
+        translator.full_context = ""
+        translator.glossary = {"Q&A": "问答"}
+        prompt = translator._augment_prompt("BASE", {"1": "Q&A"})
+        assert "Q&A => 问答" in prompt
+        assert "Q&amp;A" not in prompt
 
     def test_no_reference_when_empty(self):
         translator = _make_translator(enhanced_context=True)
@@ -227,3 +240,49 @@ class TestFactory:
         )
         assert translator.enhanced_context is True
         assert translator.glossary_text == "A=B"
+
+
+class TestTruncation:
+    def test_keeps_both_ends_with_marker(self, monkeypatch):
+        import videocaptioner.core.translate.base as base_module
+
+        monkeypatch.setattr(base_module, "MAX_REFERENCE_CHARS", 20)
+        translator = _make_translator(enhanced_context=True)
+        data = [
+            SubtitleProcessData(index=i, original_text=f"t{i}")
+            for i in range(1, 10)
+        ]
+        with patch.object(translator, "_extract_glossary", return_value={}):
+            translator._prepare_enhanced_context(data)
+        assert "[...reference truncated...]" in translator.full_context
+        assert "t1" in translator.full_context
+        assert "t9" in translator.full_context
+
+
+class TestGlossaryCache:
+    def test_reuses_cached_extraction(self, tmp_path):
+        from diskcache import Cache
+
+        cache = Cache(str(tmp_path / "cache"))
+        try:
+            translator = _make_translator(enhanced_context=True)
+            translator._cache = cache
+            translator.full_context = "1. Aです"
+            response = SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content=json.dumps({"A": "甲"}))
+                    )
+                ]
+            )
+            data = [SubtitleProcessData(index=1, original_text="Aです")]
+            with patch(
+                "videocaptioner.core.translate.llm_translator.call_llm",
+                return_value=response,
+            ) as mocked:
+                first = translator._extract_glossary(data)
+                second = translator._extract_glossary(data)
+            assert first == second == {"A": "甲"}
+            assert mocked.call_count == 1
+        finally:
+            cache.close()

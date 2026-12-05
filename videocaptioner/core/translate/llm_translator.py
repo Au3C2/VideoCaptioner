@@ -1,5 +1,6 @@
 """LLM 翻译器（使用 OpenAI）"""
 
+import hashlib
 import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -17,19 +18,27 @@ MAX_GLOSSARY_TERMS = 20
 
 
 def _escape_xml(text: str) -> str:
-    """Escape characters that would break XML-like prompt sections."""
-    return (
-        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    )
+    """Fully escape XML-significant characters (for reference text)."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _escape_tags(text: str) -> str:
+    """Escape only angle brackets, preserving ampersands in glossary values."""
+    return text.replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _term_present(term: str, text: str) -> bool:
-    """Match glossary terms, using word boundaries for ASCII terms."""
+    """Match glossary terms; short ASCII terms match case-sensitively.
+
+    Terms of three characters or fewer (``US``, ``IT``, ``AM``) are matched
+    case-sensitively to avoid injecting glossary entries for common words.
+    """
     if not term:
         return False
     if term.isascii():
-        pattern = rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])"
-        return re.search(pattern, text, re.IGNORECASE) is not None
+        pattern = rf"(?<![A-Za-z]){re.escape(term)}(?![A-Za-z])"
+        flags = 0 if len(term) <= 3 else re.IGNORECASE
+        return re.search(pattern, text, flags) is not None
     return term in text
 
 
@@ -132,6 +141,21 @@ class LLMTranslator(BaseTranslator):
         full_text = self.full_context or "\n".join(
             f"{item.index}. {item.original_text}" for item in translate_data_list
         )
+
+        # Persist the glossary by transcript hash so repeated runs stay stable.
+        cache_key = (
+            "glossary:"
+            + hashlib.sha256(full_text.encode("utf-8")).hexdigest()
+            + f":{self.model}:{self.target_language.value}"
+        )
+        try:
+            cached = self._cache.get(cache_key, default=None)
+            if isinstance(cached, dict):
+                return {str(source): str(target) for source, target in cached.items()}
+        except Exception:
+            # A corrupt cache entry should not block extraction.
+            pass
+
         try:
             prompt = get_prompt(
                 "translate/glossary", target_language=self.target_language
@@ -147,11 +171,16 @@ class LLMTranslator(BaseTranslator):
             parsed = json_repair.loads(response.choices[0].message.content.strip())
             if not isinstance(parsed, dict):
                 return {}
-            return {
+            result = {
                 str(source).strip(): str(target).strip()
                 for source, target in list(parsed.items())[:MAX_GLOSSARY_TERMS]
                 if str(source).strip() and str(target).strip()
             }
+            try:
+                self._cache.set(cache_key, result, expire=86400 * 7)
+            except Exception:
+                pass
+            return result
         except Exception as exc:
             logger.warning("Glossary extraction failed: %s", exc)
             return {}
@@ -179,7 +208,7 @@ class LLMTranslator(BaseTranslator):
             }
             if relevant:
                 lines = "\n".join(
-                    f"{_escape_xml(source)} => {_escape_xml(target)}"
+                    f"{_escape_tags(source)} => {_escape_tags(target)}"
                     for source, target in relevant.items()
                 )
                 parts.append(
@@ -188,6 +217,11 @@ class LLMTranslator(BaseTranslator):
                     "</glossary>\n"
                     "Use these translations for the listed terms."
                 )
+        if len(parts) > 1:
+            parts.append(
+                "Output only the JSON object for the current batch, following "
+                "the output format above."
+            )
         return "\n\n".join(parts)
 
     def _agent_loop(
