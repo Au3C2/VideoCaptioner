@@ -22,6 +22,16 @@ def isolated_asr_cache(tmp_path, monkeypatch):
     cache.close()
 
 
+@pytest.fixture(autouse=True)
+def _clear_model_cache():
+    """Reset the process-wide model cache between tests."""
+    from videocaptioner.core.asr.faster_whisper import clear_model_cache
+
+    clear_model_cache()
+    yield
+    clear_model_cache()
+
+
 def _silence_wav(path: Path) -> None:
     """Write a short silent WAV file to avoid ffmpeg decode warnings."""
     AudioSegment.silent(duration=100).export(path, format="wav")
@@ -207,3 +217,35 @@ class TestLoadModel:
             asr._load_model()
             assert captured["device"] == expected_device
             assert captured["compute_type"] == expected_compute
+
+    def test_model_is_reused_across_instances(self, tmp_path, monkeypatch):
+        created = []
+
+        class FakeWhisperModel:
+            def __init__(self, path, device, compute_type):
+                created.append((path, device, compute_type))
+
+        monkeypatch.setitem(
+            sys.modules,
+            "faster_whisper",
+            SimpleNamespace(WhisperModel=FakeWhisperModel),
+        )
+        audio = tmp_path / "a.wav"
+        _silence_wav(audio)
+
+        first = FasterWhisperASR(
+            audio_input=str(audio),
+            faster_whisper_program="",
+            whisper_model="tiny",
+            model_dir=str(tmp_path),
+            device="cpu",
+        )
+        second = FasterWhisperASR(
+            audio_input=str(audio),
+            faster_whisper_program="",
+            whisper_model="tiny",
+            model_dir=str(tmp_path),
+            device="cpu",
+        )
+        assert first._load_model() is second._load_model()
+        assert len(created) == 1

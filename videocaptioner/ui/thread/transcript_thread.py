@@ -1,5 +1,7 @@
 import datetime
+import os
 import tempfile
+import threading
 from pathlib import Path
 
 from PyQt5.QtCore import QThread, pyqtSignal
@@ -10,6 +12,11 @@ from videocaptioner.core.utils.logger import setup_logger
 from videocaptioner.core.utils.video_utils import video2audio
 
 logger = setup_logger("transcript_thread")
+
+# Stage semaphores shared by concurrent batch tasks: ASR is GPU/CPU bound and
+# runs one at a time; audio extraction is limited to half the CPU count.
+_ASR_SEMAPHORE = threading.Semaphore(1)
+_FFMPEG_SEMAPHORE = threading.Semaphore(max(1, (os.cpu_count() or 2) // 2))
 
 
 class TranscriptThread(QThread):
@@ -95,11 +102,12 @@ class TranscriptThread(QThread):
             # 转换音频文件
             # 获取选中的音轨索引（如果有）
             audio_track_index = self.task.selected_audio_track_index
-            is_success = video2audio(
-                str(video_path),
-                output=temp_audio_path,
-                audio_track_index=audio_track_index,
-            )
+            with _FFMPEG_SEMAPHORE:
+                is_success = video2audio(
+                    str(video_path),
+                    output=temp_audio_path,
+                    audio_track_index=audio_track_index,
+                )
             if not is_success:
                 logger.error("音频转换失败")
                 raise RuntimeError(self.tr("音频转换失败"))
@@ -107,12 +115,13 @@ class TranscriptThread(QThread):
             self.progress.emit(20, self.tr("语音转录中"))
             logger.info("开始语音转录")
 
-            # 进行转录
-            asr_data = transcribe(
-                temp_audio_path,
-                self.task.transcribe_config,
-                callback=self.progress_callback,
-            )
+            # 进行转录（ASR 阶段串行，避免并发任务争抢 GPU/CPU）
+            with _ASR_SEMAPHORE:
+                asr_data = transcribe(
+                    temp_audio_path,
+                    self.task.transcribe_config,
+                    callback=self.progress_callback,
+                )
 
             # 保存字幕文件（根据配置的输出格式）
             output_path = Path(self.task.output_path)
@@ -139,6 +148,7 @@ class TranscriptThread(QThread):
                 asr_data.save(save_path)
                 logger.info("%s 字幕文件已保存到: %s", fmt.upper(), save_path)
 
+            self.task.asr_data = asr_data
             self.progress.emit(100, self.tr("转录完成"))
             self.finished.emit(self.task)
         finally:

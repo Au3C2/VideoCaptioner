@@ -48,6 +48,13 @@ class BaseTranslator(ABC):
         self.glossary: Dict[str, str] = {}
         self._enhanced_signature = ""
 
+        if batch_num > 30:
+            logger.warning(
+                "Translation batch size %d is large; model responses may be "
+                "truncated. Consider 10-20.",
+                batch_num,
+            )
+
         self._init_thread_pool()
 
     def _init_thread_pool(self):

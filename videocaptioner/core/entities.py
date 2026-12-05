@@ -5,6 +5,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Literal, Optional
 
 if TYPE_CHECKING:
+    from videocaptioner.core.asr.asr_data import ASRData
     from videocaptioner.core.translate.types import TargetLanguage
 
 
@@ -755,6 +756,9 @@ class TranscribeTask:
 
     transcribe_config: Optional[TranscribeConfig] = None
 
+    # In-memory transcript, passed to the subtitle task to avoid re-parsing SRT.
+    asr_data: Optional["ASRData"] = None
+
 
 @dataclass
 class SubtitleTask:
@@ -779,6 +783,9 @@ class SubtitleTask:
     need_next_task: bool = True
 
     subtitle_config: Optional[SubtitleConfig] = None
+
+    # Optional in-memory transcript from the transcription stage.
+    asr_data: Optional["ASRData"] = None
 
 
 @dataclass
@@ -866,6 +873,7 @@ class BatchTaskStatus(Enum):
     RUNNING = "处理中"
     COMPLETED = "已完成"
     FAILED = "失败"
+    CANCELLED = "已取消"
 
     def __str__(self):
         return self.value

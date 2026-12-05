@@ -99,7 +99,7 @@ DEFAULTS: Dict[str, Any] = {
         "max_word_count_cjk": 18,
         "max_word_count_english": 12,
         "thread_num": 4,
-        "batch_size": 20,
+        "batch_size": 10,
         "enhanced_context": False,
         "glossary": "",
     },

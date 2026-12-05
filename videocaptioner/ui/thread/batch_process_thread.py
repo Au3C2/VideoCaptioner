@@ -1,6 +1,8 @@
 import queue
+import threading
 import time
 from functools import partial
+from pathlib import Path
 from typing import Dict, Optional
 
 from PyQt5.QtCore import QThread, pyqtSignal
@@ -8,15 +10,24 @@ from PyQt5.QtCore import QThread, pyqtSignal
 from videocaptioner.core.entities import (
     BatchTaskStatus,
     BatchTaskType,
+    TranscribeOutputFormatEnum,
     TranscribeTask,
 )
 from videocaptioner.core.utils.logger import setup_logger
+from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.subtitle_thread import SubtitleThread
 from videocaptioner.ui.thread.transcript_thread import TranscriptThread
 from videocaptioner.ui.thread.video_synthesis_thread import VideoSynthesisThread
 
 logger = setup_logger("batch_process_thread")
+
+# Concurrent tasks naturally sit in different pipeline stages (extract ->
+# transcribe -> translate). ASR is serialized by a semaphore in
+# transcript_thread, so this mainly overlaps the I/O-bound stages.
+MAX_CONCURRENT_TASKS = 3
+MAX_RETRIES = 2
+RETRY_DELAY_SECONDS = 30
 
 
 class BatchTask:
@@ -27,6 +38,7 @@ class BatchTask:
         self.progress = 0
         self.error_message = ""
         self.current_thread: Optional[QThread] = None
+        self.retry_count = 0
 
 
 class BatchProcessThread(QThread):
@@ -39,7 +51,7 @@ class BatchProcessThread(QThread):
         super().__init__()
         self.task_queue = queue.Queue()
         self.current_tasks: Dict[str, BatchTask] = {}
-        self.max_concurrent_tasks = 1
+        self.max_concurrent_tasks = MAX_CONCURRENT_TASKS
         self.is_running = False
         self.factory = TaskFactory()
         self.threads = []  # 保存所有创建的线程
@@ -71,8 +83,17 @@ class BatchProcessThread(QThread):
                 time.sleep(0.1)
 
     def _process_task(self, batch_task: BatchTask):
+        # Mark RUNNING before any check so a failure in _is_completed still
+        # routes through the normal error/retry path instead of being dropped.
+        batch_task.status = BatchTaskStatus.RUNNING
         try:
-            batch_task.status = BatchTaskStatus.RUNNING
+            if self._is_completed(batch_task):
+                logger.info("Skipping completed task: %s", batch_task.file_path)
+                batch_task.status = BatchTaskStatus.COMPLETED
+                batch_task.progress = 100
+                self.task_completed.emit(batch_task.file_path)
+                return
+
             self.task_progress.emit(
                 batch_task.file_path, 0, str(BatchTaskStatus.RUNNING)
             )
@@ -88,22 +109,115 @@ class BatchProcessThread(QThread):
 
         except Exception as e:
             logger.exception(f"处理任务失败: {str(e)}")
-            batch_task.status = BatchTaskStatus.FAILED
-            batch_task.error_message = str(e)
-            self.task_error.emit(batch_task.file_path, str(e))
+            self._on_error_wrapper(batch_task, str(e))
 
     def _on_progress_wrapper(self, batch_task: BatchTask, progress: int, message: str):
         """进度信号包装器"""
         self.task_progress.emit(batch_task.file_path, progress, message)
 
     def _on_error_wrapper(self, batch_task: BatchTask, error: str):
-        """错误信号包装器"""
+        """Reschedule retryable failures, otherwise mark the task failed."""
+        if batch_task.status != BatchTaskStatus.RUNNING:
+            return
+        if self._should_retry(error) and batch_task.retry_count < MAX_RETRIES:
+            batch_task.retry_count += 1
+            batch_task.status = BatchTaskStatus.WAITING
+            logger.warning(
+                "Task failed, retrying in %ds (%d/%d): %s",
+                RETRY_DELAY_SECONDS,
+                batch_task.retry_count,
+                MAX_RETRIES,
+                error,
+            )
+            def _requeue() -> None:
+                # A stopped batch must not pick up stale retries later.
+                if self.is_running and batch_task.status == BatchTaskStatus.WAITING:
+                    self.task_queue.put(batch_task)
+
+            timer = threading.Timer(RETRY_DELAY_SECONDS, _requeue)
+            timer.daemon = True
+            timer.start()
+            return
         batch_task.status = BatchTaskStatus.FAILED
         batch_task.error_message = error
         self.task_error.emit(batch_task.file_path, error)
 
+    def _is_completed(self, batch_task: BatchTask) -> bool:
+        """Return True when the task's final output already exists.
+
+        Output locations are delegated to TaskFactory so this stays in sync
+        with the real layout (work_dir subtrees for chained tasks), and exact
+        filenames are used instead of glob patterns to avoid prefix collisions.
+        """
+        file_path = batch_task.file_path
+        try:
+            if batch_task.task_type == BatchTaskType.TRANSCRIBE:
+                task = self.factory.create_transcribe_task(file_path)
+                output = Path(task.output_path)
+                fmt = cfg.transcribe_output_format.value
+                if fmt == TranscribeOutputFormatEnum.ALL:
+                    return all(
+                        output.with_suffix(f".{member.value.lower()}").exists()
+                        for member in TranscribeOutputFormatEnum
+                        if member != TranscribeOutputFormatEnum.ALL
+                    )
+                return output.with_suffix(f".{fmt.value.lower()}").exists()
+
+            if batch_task.task_type == BatchTaskType.SUBTITLE:
+                task = self.factory.create_subtitle_task(file_path)
+                return Path(task.output_path).exists()
+
+            if batch_task.task_type == BatchTaskType.TRANS_SUB:
+                trans = self.factory.create_transcribe_task(
+                    file_path, need_next_task=True
+                )
+                subtitle = self.factory.create_subtitle_task(
+                    trans.output_path, file_path, need_next_task=True
+                )
+                return Path(subtitle.output_path).exists()
+
+            if batch_task.task_type == BatchTaskType.FULL_PROCESS:
+                trans = self.factory.create_transcribe_task(
+                    file_path, need_next_task=True
+                )
+                subtitle = self.factory.create_subtitle_task(
+                    trans.output_path, file_path, need_next_task=True
+                )
+                synthesis = self.factory.create_synthesis_task(
+                    file_path, subtitle.output_path, need_next_task=True
+                )
+                if cfg.need_video.value:
+                    return Path(synthesis.output_path).exists()
+                return Path(subtitle.output_path).exists()
+        except (OSError, TypeError, ValueError):
+            return False
+        return False
+
+    @staticmethod
+    def _should_retry(error: str) -> bool:
+        """Only transient failures (rate limits, network) are worth retrying."""
+        text = (error or "").lower()
+        if any(
+            marker in text
+            for marker in ("rate limit", "429", "timeout", "timed out", "try again")
+        ):
+            return True
+        return any(
+            marker in text
+            for marker in (
+                "connectionreset",
+                "connection reset",
+                "connectionrefused",
+                "connection refused",
+                "connectionaborted",
+                "connection aborted",
+            )
+        )
+
     def _on_finished_wrapper(self, batch_task: BatchTask, task=None):
         """完成信号包装器"""
+        if batch_task.status == BatchTaskStatus.CANCELLED:
+            return
         batch_task.status = BatchTaskStatus.COMPLETED
         batch_task.progress = 100
         self.task_completed.emit(batch_task.file_path)
@@ -194,6 +308,8 @@ class BatchProcessThread(QThread):
         subtitle_task = self.factory.create_subtitle_task(
             task.output_path, batch_task.file_path, need_next_task=True
         )
+        # Reuse the in-memory transcript instead of re-parsing the saved SRT.
+        subtitle_task.asr_data = task.asr_data
         thread = SubtitleThread(subtitle_task)
         batch_task.current_thread = thread
         self.current_tasks[batch_task.file_path] = batch_task
@@ -254,6 +370,8 @@ class BatchProcessThread(QThread):
             batch_task.file_path,
             need_next_task=True,
         )
+        # Reuse the in-memory transcript instead of re-parsing the saved SRT.
+        subtitle_task.asr_data = task.asr_data
         thread = SubtitleThread(subtitle_task)
         batch_task.current_thread = thread
 
@@ -312,6 +430,8 @@ class BatchProcessThread(QThread):
     def stop_task(self, file_path: str):
         if file_path in self.current_tasks:
             task = self.current_tasks[file_path]
+            # Mark cancelled so a pending retry timer cannot re-queue it.
+            task.status = BatchTaskStatus.CANCELLED
             if task.current_thread:
                 if hasattr(task.current_thread, "stop"):
                     task.current_thread.stop()  # type: ignore
