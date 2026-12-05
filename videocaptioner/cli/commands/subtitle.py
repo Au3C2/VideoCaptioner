@@ -7,6 +7,7 @@ from pathlib import Path
 from videocaptioner.cli import exit_codes as EXIT
 from videocaptioner.cli import output
 from videocaptioner.cli.config import get
+from videocaptioner.core.utils.nfo_parser import build_nfo_context
 
 # BCP 47 → TargetLanguage.value (Chinese label) mapping for internal use
 _LANG_MAP = {
@@ -154,6 +155,12 @@ def run(args: Namespace, config: dict) -> int:
             output.error(f"Prompt file not found: {prompt_file}")
             return EXIT.FILE_NOT_FOUND
         custom_prompt = p.read_text(encoding="utf-8")
+
+    # Append NFO metadata (title/actors) when a sibling .nfo file exists.
+    if needs_llm:
+        nfo_context = build_nfo_context(input_path)
+        if nfo_context:
+            custom_prompt = (custom_prompt + "\n" + nfo_context).strip()
 
 
     if verbose:

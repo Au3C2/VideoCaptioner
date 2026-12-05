@@ -24,6 +24,7 @@ from videocaptioner.core.split.split import SubtitleSplitter
 from videocaptioner.core.translate.factory import TranslatorFactory
 from videocaptioner.core.translate.types import TranslatorType
 from videocaptioner.core.utils.logger import setup_logger
+from videocaptioner.core.utils.nfo_parser import build_nfo_context
 
 SERVICE_TO_TYPE = {
     TranslatorServiceEnum.OPENAI: TranslatorType.OPENAI,
@@ -146,6 +147,16 @@ class SubtitleThread(QThread):
 
             # 3. 优化字幕
             context_info = f'The subtitles below are from a file named "{task_file}". Use this context to improve accuracy if needed.\n'
+            need_llm = subtitle_config.need_optimize or (
+                subtitle_config.need_translate
+                and subtitle_config.translator_service == TranslatorServiceEnum.OPENAI
+            )
+            nfo_context = ""
+            if need_llm:
+                nfo_source = self.task.video_path or self.task.subtitle_path
+                nfo_context = build_nfo_context(nfo_source) if nfo_source else ""
+            if nfo_context:
+                context_info += nfo_context + "\n"
             custom_prompt = context_info + (subtitle_config.custom_prompt_text or "") + "\n"
             self.subtitle_length = len(asr_data.segments)
 
@@ -297,16 +308,18 @@ class RetranslateThread(QThread):
     progress = pyqtSignal(int, str)  # (百分比, 状态描述)
     error = pyqtSignal(str)
 
-    def __init__(self, selected_data: dict, subtitle_config: SubtitleConfig, file_name: str = ""):
+    def __init__(self, selected_data: dict, subtitle_config: SubtitleConfig, file_name: str = "", source_path: str = ""):
         """
         selected_data: model._data 中选中的条目，键为行号字符串
         subtitle_config: 当前任务配置
         file_name: 用于日志上下文的文件名
+        source_path: 用于查找同名 NFO 的视频或字幕路径
         """
         super().__init__()
         self.selected_data = selected_data
         self.subtitle_config = subtitle_config
         self.file_name = file_name
+        self.source_path = source_path
         self.total = len(selected_data)
         self.done = 0
 
@@ -336,8 +349,18 @@ class RetranslateThread(QThread):
             # 构建仅含选中行的 ASRData
             asr_data = ASRData.from_json(self.selected_data)
 
+            # 注入同名 NFO 元数据（仅 LLM 翻译）
+            custom_prompt = ""
+            if config.translator_service == TranslatorServiceEnum.OPENAI and self.source_path:
+                nfo_context = build_nfo_context(self.source_path)
+                if nfo_context:
+                    context_info = f'The subtitles below are from a file named "{self.file_name}". Use this context to improve accuracy if needed.\n'
+                    custom_prompt = context_info + nfo_context + "\n"
+
             # 创建翻译器并翻译
-            translator = create_translator_from_config(config, callback=self._callback)
+            translator = create_translator_from_config(
+                config, custom_prompt=custom_prompt, callback=self._callback
+            )
             asr_data = translator.translate_subtitle(asr_data)
 
             # 构建 {原始行号: translated_text} 映射

@@ -115,6 +115,22 @@ videocaptioner subtitle <字幕文件> [选项]
 | `--api-base` | LLM API 地址（或设置 `OPENAI_BASE_URL` 环境变量） |
 | `--model` | LLM 模型名（如 gpt-4o-mini） |
 
+#### 自动读取同名 NFO 元数据
+
+字幕文件同目录下若有同名 `.nfo` 文件（Kodi 风格），且启用了 LLM 优化或 LLM 翻译，程序会自动提取其中的标题与演员名并注入提示词，帮助保持人名与标题一致：
+
+```xml
+<movie>
+  <title>MIDA-849</title>
+  <actor><name>川口桜</name></actor>
+  <actor><name>森日向子</name></actor>
+</movie>
+```
+
+支持 UTF-8（含 BOM）、GBK/GB18030，以及带 BOM 的 UTF-16/UTF-32 编码；文件缺失、无法解析，或未提供标题与演员时跳过，不影响正常流程。
+
+匹配规则是「将文件扩展名替换为 `.nfo`」：GUI 使用视频文件同名的 `.nfo`；CLI 使用字幕文件同名的 `.nfo`（字幕与视频同 stem 时即命中视频旁的 NFO）。若字幕被重命名（如 `【字幕】MIDA-849-xxx.srt`）或输出到其他目录，则不会命中。标题与演员名会做长度/数量限制（标题 200 字符、演员前 20 个），并剥离控制字符与尖括号。
+
 ---
 
 ### `synthesize` — 字幕合成到视频
