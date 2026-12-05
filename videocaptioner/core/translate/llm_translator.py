@@ -19,7 +19,7 @@ MAX_INJECTED_TERMS = 100
 
 # Bump when translation logic changes in a way that invalidates cached output
 # (e.g. partial translations previously cached with source-text fallback).
-TRANSLATION_CACHE_VERSION = "v2"
+TRANSLATION_CACHE_VERSION = "v3"
 
 
 def _clean_term(value: str) -> str:
@@ -336,7 +336,49 @@ class LLMTranslator(BaseTranslator):
                         f"Key '{key}': missing 'native_translation' field. Found keys: {available_keys}. Must include 'native_translation'.",
                     )
 
+        untranslated = [
+            key
+            for key, original in subtitle_dict.items()
+            if self._looks_untranslated(
+                str(original), self._extract_translation(response_dict.get(key))
+            )
+        ]
+        if untranslated:
+            return (
+                False,
+                f"Untranslated keys {sort_keys(untranslated)[:20]} - translate them "
+                f"into {self.target_language.value}; do not copy source text",
+            )
+
         return True, ""
+
+    @staticmethod
+    def _extract_translation(value: Any) -> str:
+        """Extract the translated text from a plain or reflective value."""
+        if isinstance(value, dict):
+            value = value.get(
+                "native_translation", value.get("initial_translation", "")
+            )
+        return str(value or "").strip()
+
+    def _looks_untranslated(self, original: str, translated: str) -> bool:
+        """Detect output that simply copies the source text.
+
+        Only flags source text containing Japanese kana (when the target is
+        not Japanese), which is the common failure mode. Names and terms
+        intentionally kept identical are excluded via the glossary.
+        """
+        if not translated:
+            return True
+        if translated != original:
+            return False
+        if original in self.glossary:
+            return False
+        if self.target_language == TargetLanguage.JAPANESE:
+            return False
+        return len(original) >= 2 and any(
+            "\u3040" <= ch <= "\u30ff" for ch in original
+        )
 
     def _translate_chunk_single(
         self, subtitle_chunk: List[SubtitleProcessData]

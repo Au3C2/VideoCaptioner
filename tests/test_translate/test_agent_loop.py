@@ -32,6 +32,56 @@ def _response(content: str, finish_reason: str = "stop"):
     )
 
 
+class TestUntranslatedDetection:
+    def _translator(self, target=TargetLanguage.SIMPLIFIED_CHINESE) -> LLMTranslator:
+        return LLMTranslator(
+            thread_num=1,
+            batch_num=10,
+            target_language=target,
+            model="demo",
+            custom_prompt="",
+            is_reflect=False,
+            update_callback=None,
+        )
+
+    def test_copied_japanese_is_invalid(self):
+        translator = self._translator()
+        valid, error = translator._validate_llm_response(
+            {"1": "えばいくそこ"}, {"1": "えばいくそこ"}
+        )
+        assert valid is False
+        assert "Untranslated" in error
+
+    def test_translated_text_is_valid(self):
+        translator = self._translator()
+        valid, _ = translator._validate_llm_response(
+            {"1": "我说了啊"}, {"1": "えばいくそこ"}
+        )
+        assert valid is True
+
+    def test_glossary_term_allowed_to_stay_same(self):
+        translator = self._translator()
+        translator.glossary = {"中平": "中平"}
+        valid, _ = translator._validate_llm_response(
+            {"1": "中平"}, {"1": "中平"}
+        )
+        assert valid is True
+
+    def test_japanese_target_not_flagged(self):
+        translator = self._translator(TargetLanguage.JAPANESE)
+        valid, _ = translator._validate_llm_response(
+            {"1": "えばいくそこ"}, {"1": "えばいくそこ"}
+        )
+        assert valid is True
+
+    def test_empty_translation_is_invalid(self):
+        translator = self._translator()
+        valid, _ = translator._validate_llm_response(
+            {"1": ""}, {"1": "えばいくそこ"}
+        )
+        assert valid is False
+
+
 class TestAgentLoop:
     def test_returns_valid_result(self):
         translator = _translator()
