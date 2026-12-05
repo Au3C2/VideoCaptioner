@@ -3,7 +3,7 @@
 import atexit
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from videocaptioner.core.asr.asr_data import ASRData, ASRDataSeg
 from videocaptioner.core.entities import SubtitleProcessData
@@ -23,6 +23,8 @@ class BaseTranslator(ABC):
         batch_num: int,
         target_language: TargetLanguage,
         update_callback: Optional[Callable],
+        enhanced_context: bool = False,
+        glossary_text: str = "",
     ):
         self.thread_num = thread_num
         self.batch_num = batch_num
@@ -31,6 +33,12 @@ class BaseTranslator(ABC):
         self.update_callback = update_callback
         self.executor = None
         self._cache = get_translate_cache()
+
+        # Enhanced-context state (full transcript reference + glossary).
+        self.enhanced_context = enhanced_context
+        self.glossary_text = glossary_text or ""
+        self.full_context = ""
+        self.glossary: Dict[str, str] = {}
 
         self._init_thread_pool()
 
@@ -50,6 +58,9 @@ class BaseTranslator(ABC):
                 for i, seg in enumerate(asr_data.segments, 1)
             ]
 
+            # 准备增强上下文（全文参考 + 术语表）
+            self._prepare_enhanced_context(translate_data_list)
+
             # 分批处理字幕
             chunks = self._split_chunks(translate_data_list)
 
@@ -65,6 +76,52 @@ class BaseTranslator(ABC):
         except Exception as e:
             logger.error(f"Translation failed: {str(e)}")
             raise RuntimeError(f"Translation failed: {str(e)}")
+
+    def _prepare_enhanced_context(
+        self, translate_data_list: List[SubtitleProcessData]
+    ) -> None:
+        """Build the full-transcript reference and glossary when enabled."""
+        if not self.enhanced_context:
+            self.full_context = ""
+            self.glossary = {}
+            return
+
+        self.full_context = "\n".join(
+            f"{item.index}. {item.original_text}" for item in translate_data_list
+        )
+        self.glossary = self._parse_manual_glossary(self.glossary_text)
+        # Manual entries take precedence over auto-extracted ones.
+        for source, target in self._extract_glossary(translate_data_list).items():
+            self.glossary.setdefault(source, target)
+
+        logger.info(
+            "Enhanced context enabled: %d glossary terms, %d chars reference",
+            len(self.glossary),
+            len(self.full_context),
+        )
+
+    @staticmethod
+    def _parse_manual_glossary(text: str) -> Dict[str, str]:
+        """Parse a user-maintained glossary (one ``source=target`` per line)."""
+        glossary: Dict[str, str] = {}
+        for line in (text or "").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            for separator in ("=>", "=", "\t"):
+                if separator in line:
+                    source, target = line.split(separator, 1)
+                    source, target = source.strip(), target.strip()
+                    if source and target:
+                        glossary[source] = target
+                    break
+        return glossary
+
+    def _extract_glossary(
+        self, translate_data_list: List[SubtitleProcessData]
+    ) -> Dict[str, str]:
+        """Auto-extract terminology from the full transcript (LLM subclasses)."""
+        return {}
 
     def _split_chunks(
         self, translate_data_list: List[SubtitleProcessData]

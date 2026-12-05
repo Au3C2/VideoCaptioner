@@ -2,8 +2,10 @@ from qfluentwidgets import (
     BodyLabel,
     MessageBoxBase,
     SwitchSettingCard,
+    TextEdit,
 )
 from qfluentwidgets import FluentIcon as FIF
+from qfluentwidgets.common.config import qconfig
 
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.components.SpinBoxSettingCard import SpinBoxSettingCard
@@ -45,18 +47,48 @@ class SubtitleSettingDialog(MessageBoxBase):
             parent=self,
         )
 
+        # 增强上下文：全文字幕只读参考 + 术语表
+        self.enhanced_context_card = SwitchSettingCard(
+            FIF.DICTIONARY,
+            self.tr("增强上下文"),
+            self.tr(
+                "将全文字幕作为只读参考并自动抽取术语表，提升跨段一致性与指代准确度；"
+                "会增加每次请求的 token 消耗和翻译耗时"
+            ),
+            cfg.enhanced_context,
+            self,
+        )
+
+        self.glossary_label = BodyLabel(
+            self.tr("术语表（可选，每行一条：原文=译文）"), self
+        )
+        self.glossary_edit = TextEdit(self)
+        self.glossary_edit.setPlaceholderText(
+            self.tr("例如：\n川口桜=川口樱\nMIDA=米达")
+        )
+        self.glossary_edit.setFixedHeight(90)
+        self.glossary_edit.setText(cfg.glossary_text.value)
+        self.glossary_edit.textChanged.connect(self._on_glossary_changed)
+
         # 添加到布局
         self.viewLayout.addWidget(self.titleLabel)
         self.viewLayout.addWidget(self.split_card)
         self.viewLayout.addWidget(self.word_count_cjk_card)
         self.viewLayout.addWidget(self.word_count_english_card)
+        self.viewLayout.addWidget(self.enhanced_context_card)
+        self.viewLayout.addWidget(self.glossary_label)
+        self.viewLayout.addWidget(self.glossary_edit)
         # 设置间距
         self.viewLayout.setSpacing(10)
 
         # 设置窗口标题和宽度
         self.setWindowTitle(self.tr("字幕设置"))
-        self.widget.setMinimumWidth(380)
+        self.widget.setMinimumWidth(420)
 
         # 只显示取消按钮
         self.yesButton.hide()
         self.cancelButton.setText(self.tr("关闭"))
+
+    def _on_glossary_changed(self) -> None:
+        """Persist the manual glossary when the text changes."""
+        qconfig.set(cfg.glossary_text, self.glossary_edit.toPlainText())

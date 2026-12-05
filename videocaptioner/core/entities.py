@@ -647,6 +647,9 @@ class SubtitleConfig:
     target_language: Optional["TargetLanguage"] = None
     subtitle_style: Optional[str] = None
     custom_prompt_text: Optional[str] = None
+    # Enhanced-context translation (full transcript reference + glossary).
+    enhanced_context: bool = False
+    glossary_text: Optional[str] = None
 
     def _mask_key(self, key: Optional[str]) -> str:
         """Mask sensitive key for display"""

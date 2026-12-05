@@ -1,5 +1,6 @@
 """LLM 翻译器（使用 OpenAI）"""
 
+import hashlib
 import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -27,12 +28,16 @@ class LLMTranslator(BaseTranslator):
         custom_prompt: str,
         is_reflect: bool,
         update_callback: Optional[Callable],
+        enhanced_context: bool = False,
+        glossary_text: str = "",
     ):
         super().__init__(
             thread_num=thread_num,
             batch_num=batch_num,
             target_language=target_language,
             update_callback=update_callback,
+            enhanced_context=enhanced_context,
+            glossary_text=glossary_text,
         )
 
         self.model = model
@@ -63,6 +68,8 @@ class LLMTranslator(BaseTranslator):
                 target_language=self.target_language,
                 custom_prompt=self.custom_prompt,
             )
+
+        prompt = self._augment_prompt(prompt, subtitle_dict)
 
         try:
             # 使用agent loop进行翻译，自动验证和修正
@@ -96,6 +103,71 @@ class LLMTranslator(BaseTranslator):
             logger.error(f"LLM translation error: {e}")
             raise
             return self._translate_chunk_single(subtitle_chunk)
+
+    def _extract_glossary(
+        self, translate_data_list: List[SubtitleProcessData]
+    ) -> Dict[str, str]:
+        """Extract terminology from the full transcript with one LLM call."""
+        if not self.enhanced_context:
+            return {}
+        full_text = "\n".join(
+            f"{item.index}. {item.original_text}" for item in translate_data_list
+        )
+        try:
+            prompt = get_prompt(
+                "translate/glossary", target_language=self.target_language
+            )
+            response = call_llm(
+                messages=[
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": full_text},
+                ],
+                model=self.model,
+            )
+            parsed = json_repair.loads(response.choices[0].message.content.strip())
+            if not isinstance(parsed, dict):
+                return {}
+            return {
+                str(source).strip(): str(target).strip()
+                for source, target in parsed.items()
+                if str(source).strip() and str(target).strip()
+            }
+        except Exception as exc:
+            logger.warning("Glossary extraction failed: %s", exc)
+            return {}
+
+    def _augment_prompt(self, prompt: str, subtitle_dict: Dict[str, str]) -> str:
+        """Append full-transcript reference and relevant glossary terms."""
+        if not self.enhanced_context:
+            return prompt
+
+        parts = [prompt]
+        if self.full_context:
+            parts.append(
+                "<full_transcript_reference>\n"
+                f"{self.full_context}\n"
+                "</full_transcript_reference>\n"
+                "The full transcript above is for reference only. Do not translate "
+                "or repeat it. Translate only the current batch."
+            )
+        if self.glossary:
+            batch_text = " ".join(subtitle_dict.values())
+            relevant = {
+                source: target
+                for source, target in self.glossary.items()
+                if source and source in batch_text
+            }
+            if relevant:
+                lines = "\n".join(
+                    f"{source} => {target}" for source, target in relevant.items()
+                )
+                parts.append(
+                    "<glossary>\n"
+                    f"{lines}\n"
+                    "</glossary>\n"
+                    "Use these translations for the listed terms."
+                )
+        return "\n\n".join(parts)
 
     def _agent_loop(
         self, system_prompt: str, subtitle_dict: Dict[str, str]
@@ -219,4 +291,10 @@ class LLMTranslator(BaseTranslator):
         chunk_key = generate_cache_key(chunk)
         lang = self.target_language.value
         model = self.model
-        return f"{class_name}:{chunk_key}:{lang}:{model}"
+        enhanced = ""
+        if self.enhanced_context:
+            glossary_hash = hashlib.md5(
+                (self.glossary_text or "").encode("utf-8")
+            ).hexdigest()[:8]
+            enhanced = f":enhanced:{glossary_hash}"
+        return f"{class_name}:{chunk_key}:{lang}:{model}{enhanced}"
