@@ -1,6 +1,9 @@
 """Tests for batch scheduling helpers (skip-completed and retry policy)."""
 
+from pathlib import Path
+
 from videocaptioner.core.entities import BatchTaskType
+from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.thread.batch_process_thread import (
     BatchProcessThread,
     BatchTask,
@@ -11,9 +14,11 @@ class TestIsCompleted:
     def test_transcribe_completed(self, tmp_path, qapp):
         video = tmp_path / "a.mp4"
         video.write_bytes(b"")
-        (tmp_path / "a.srt").write_text("", encoding="utf-8")
+        thread = BatchProcessThread()
         task = BatchTask(str(video), BatchTaskType.TRANSCRIBE)
-        assert BatchProcessThread()._is_completed(task)
+        expected = Path(thread.factory.create_transcribe_task(str(video)).output_path)
+        expected.write_text("", encoding="utf-8")
+        assert thread._is_completed(task)
 
     def test_transcribe_pending(self, tmp_path, qapp):
         video = tmp_path / "a.mp4"
@@ -22,25 +27,52 @@ class TestIsCompleted:
         assert not BatchProcessThread()._is_completed(task)
 
     def test_subtitle_completed(self, tmp_path, qapp):
-        subtitle = tmp_path / "a.srt"
-        subtitle.write_text("", encoding="utf-8")
-        (tmp_path / "【字幕】a.srt").write_text("", encoding="utf-8")
-        task = BatchTask(str(subtitle), BatchTaskType.SUBTITLE)
-        assert BatchProcessThread()._is_completed(task)
+        source = tmp_path / "a.srt"
+        source.write_text("", encoding="utf-8")
+        thread = BatchProcessThread()
+        task = BatchTask(str(source), BatchTaskType.SUBTITLE)
+        expected = Path(thread.factory.create_subtitle_task(str(source)).output_path)
+        expected.write_text("", encoding="utf-8")
+        assert thread._is_completed(task)
 
     def test_trans_sub_completed(self, tmp_path, qapp):
         video = tmp_path / "a.mp4"
         video.write_bytes(b"")
-        (tmp_path / "【样式字幕】a-test.ass").write_text("", encoding="utf-8")
+        thread = BatchProcessThread()
         task = BatchTask(str(video), BatchTaskType.TRANS_SUB)
-        assert BatchProcessThread()._is_completed(task)
+        trans = thread.factory.create_transcribe_task(
+            str(video), need_next_task=True
+        )
+        subtitle = thread.factory.create_subtitle_task(
+            trans.output_path, str(video), need_next_task=True
+        )
+        expected = Path(subtitle.output_path)
+        expected.parent.mkdir(parents=True, exist_ok=True)
+        expected.write_text("", encoding="utf-8")
+        assert thread._is_completed(task)
 
     def test_full_process_completed(self, tmp_path, qapp):
         video = tmp_path / "a.mp4"
         video.write_bytes(b"")
-        (tmp_path / "【卡卡】a.mp4").write_bytes(b"")
+        thread = BatchProcessThread()
         task = BatchTask(str(video), BatchTaskType.FULL_PROCESS)
-        assert BatchProcessThread()._is_completed(task)
+        trans = thread.factory.create_transcribe_task(
+            str(video), need_next_task=True
+        )
+        subtitle = thread.factory.create_subtitle_task(
+            trans.output_path, str(video), need_next_task=True
+        )
+        synthesis = thread.factory.create_synthesis_task(
+            str(video), subtitle.output_path, need_next_task=True
+        )
+        expected = (
+            Path(synthesis.output_path)
+            if cfg.need_video.value
+            else Path(subtitle.output_path)
+        )
+        expected.parent.mkdir(parents=True, exist_ok=True)
+        expected.write_bytes(b"")
+        assert thread._is_completed(task)
 
 
 class TestShouldRetry:
@@ -52,3 +84,4 @@ class TestShouldRetry:
     def test_permanent_errors_not_retryable(self):
         assert not BatchProcessThread._should_retry("Invalid API key")
         assert not BatchProcessThread._should_retry("The model does not exist")
+        assert not BatchProcessThread._should_retry("Invalid connection string")

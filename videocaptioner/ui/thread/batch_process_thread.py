@@ -10,9 +10,11 @@ from PyQt5.QtCore import QThread, pyqtSignal
 from videocaptioner.core.entities import (
     BatchTaskStatus,
     BatchTaskType,
+    TranscribeOutputFormatEnum,
     TranscribeTask,
 )
 from videocaptioner.core.utils.logger import setup_logger
+from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.subtitle_thread import SubtitleThread
 from videocaptioner.ui.thread.transcript_thread import TranscriptThread
@@ -105,9 +107,7 @@ class BatchProcessThread(QThread):
 
         except Exception as e:
             logger.exception(f"处理任务失败: {str(e)}")
-            batch_task.status = BatchTaskStatus.FAILED
-            batch_task.error_message = str(e)
-            self.task_error.emit(batch_task.file_path, str(e))
+            self._on_error_wrapper(batch_task, str(e))
 
     def _on_progress_wrapper(self, batch_task: BatchTask, progress: int, message: str):
         """进度信号包装器"""
@@ -132,27 +132,62 @@ class BatchProcessThread(QThread):
                 if self.is_running and batch_task.status == BatchTaskStatus.WAITING:
                     self.task_queue.put(batch_task)
 
-            threading.Timer(RETRY_DELAY_SECONDS, _requeue).start()
+            timer = threading.Timer(RETRY_DELAY_SECONDS, _requeue)
+            timer.daemon = True
+            timer.start()
             return
         batch_task.status = BatchTaskStatus.FAILED
         batch_task.error_message = error
         self.task_error.emit(batch_task.file_path, error)
 
     def _is_completed(self, batch_task: BatchTask) -> bool:
-        """Return True when the expected output for this task already exists."""
-        path = Path(batch_task.file_path)
-        parent = path.parent
-        stem = path.stem
+        """Return True when the task's final output already exists.
+
+        Output locations are delegated to TaskFactory so this stays in sync
+        with the real layout (work_dir subtrees for chained tasks), and exact
+        filenames are used instead of glob patterns to avoid prefix collisions.
+        """
+        file_path = batch_task.file_path
         try:
             if batch_task.task_type == BatchTaskType.TRANSCRIBE:
-                return (parent / f"{stem}.srt").exists()
+                task = self.factory.create_transcribe_task(file_path)
+                output = Path(task.output_path)
+                fmt = cfg.transcribe_output_format.value
+                if fmt == TranscribeOutputFormatEnum.ALL:
+                    return all(
+                        output.with_suffix(f".{member.value.lower()}").exists()
+                        for member in TranscribeOutputFormatEnum
+                        if member != TranscribeOutputFormatEnum.ALL
+                    )
+                return output.with_suffix(f".{fmt.value.lower()}").exists()
+
             if batch_task.task_type == BatchTaskType.SUBTITLE:
-                return any(parent.glob(f"【字幕】*{stem}*.srt"))
+                task = self.factory.create_subtitle_task(file_path)
+                return Path(task.output_path).exists()
+
             if batch_task.task_type == BatchTaskType.TRANS_SUB:
-                return any(parent.glob(f"【样式字幕】*{stem}*.ass"))
+                trans = self.factory.create_transcribe_task(
+                    file_path, need_next_task=True
+                )
+                subtitle = self.factory.create_subtitle_task(
+                    trans.output_path, file_path, need_next_task=True
+                )
+                return Path(subtitle.output_path).exists()
+
             if batch_task.task_type == BatchTaskType.FULL_PROCESS:
-                return (parent / f"【卡卡】{stem}.mp4").exists()
-        except OSError:
+                trans = self.factory.create_transcribe_task(
+                    file_path, need_next_task=True
+                )
+                subtitle = self.factory.create_subtitle_task(
+                    trans.output_path, file_path, need_next_task=True
+                )
+                synthesis = self.factory.create_synthesis_task(
+                    file_path, subtitle.output_path, need_next_task=True
+                )
+                if cfg.need_video.value:
+                    return Path(synthesis.output_path).exists()
+                return Path(subtitle.output_path).exists()
+        except (OSError, TypeError, ValueError):
             return False
         return False
 
@@ -160,16 +195,20 @@ class BatchProcessThread(QThread):
     def _should_retry(error: str) -> bool:
         """Only transient failures (rate limits, network) are worth retrying."""
         text = (error or "").lower()
+        if any(
+            marker in text
+            for marker in ("rate limit", "429", "timeout", "timed out", "try again")
+        ):
+            return True
         return any(
             marker in text
             for marker in (
-                "rate limit",
-                "429",
-                "timeout",
-                "timed out",
-                "connection",
-                "temporarily",
-                "try again",
+                "connectionreset",
+                "connection reset",
+                "connectionrefused",
+                "connection refused",
+                "connectionaborted",
+                "connection aborted",
             )
         )
 
@@ -387,6 +426,8 @@ class BatchProcessThread(QThread):
     def stop_task(self, file_path: str):
         if file_path in self.current_tasks:
             task = self.current_tasks[file_path]
+            # Mark cancelled so a pending retry timer cannot re-queue it.
+            task.status = BatchTaskStatus.CANCELLED
             if task.current_thread:
                 if hasattr(task.current_thread, "stop"):
                     task.current_thread.stop()  # type: ignore

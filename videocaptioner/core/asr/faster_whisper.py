@@ -46,7 +46,10 @@ def _get_or_create_model(model_path: str, device: str, compute_type: str) -> Any
 def clear_model_cache() -> None:
     """Release cached models (used by tests and explicit cleanup)."""
     with _MODEL_CACHE_LOCK:
+        models = list(_MODEL_CACHE.values())
         _MODEL_CACHE.clear()
+    # CTranslate2 frees native buffers when the model is garbage collected.
+    del models
 
 
 def _format_timestamp(seconds: float) -> str:
