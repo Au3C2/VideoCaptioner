@@ -17,6 +17,10 @@ from videocaptioner.core.utils.cache import generate_cache_key
 MAX_GLOSSARY_TERMS = 20
 MAX_INJECTED_TERMS = 100
 
+# Bump when translation logic changes in a way that invalidates cached output
+# (e.g. partial translations previously cached with source-text fallback).
+TRANSLATION_CACHE_VERSION = "v2"
+
 
 def _clean_term(value: str) -> str:
     """Flatten glossary terms so each entry stays on a single line."""
@@ -369,4 +373,7 @@ class LLMTranslator(BaseTranslator):
         if self.enhanced_context:
             signature = self._enhanced_signature or "empty"
             enhanced = f":enhanced:{signature[:16]}"
-        return f"{class_name}:{chunk_key}:{lang}:{model}{enhanced}"
+        return (
+            f"{class_name}:{TRANSLATION_CACHE_VERSION}:"
+            f"{chunk_key}:{lang}:{model}{enhanced}"
+        )
