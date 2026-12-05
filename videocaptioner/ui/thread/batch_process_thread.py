@@ -83,6 +83,9 @@ class BatchProcessThread(QThread):
                 time.sleep(0.1)
 
     def _process_task(self, batch_task: BatchTask):
+        # Mark RUNNING before any check so a failure in _is_completed still
+        # routes through the normal error/retry path instead of being dropped.
+        batch_task.status = BatchTaskStatus.RUNNING
         try:
             if self._is_completed(batch_task):
                 logger.info("Skipping completed task: %s", batch_task.file_path)
@@ -91,7 +94,6 @@ class BatchProcessThread(QThread):
                 self.task_completed.emit(batch_task.file_path)
                 return
 
-            batch_task.status = BatchTaskStatus.RUNNING
             self.task_progress.emit(
                 batch_task.file_path, 0, str(BatchTaskStatus.RUNNING)
             )
@@ -214,6 +216,8 @@ class BatchProcessThread(QThread):
 
     def _on_finished_wrapper(self, batch_task: BatchTask, task=None):
         """完成信号包装器"""
+        if batch_task.status == BatchTaskStatus.CANCELLED:
+            return
         batch_task.status = BatchTaskStatus.COMPLETED
         batch_task.progress = 100
         self.task_completed.emit(batch_task.file_path)

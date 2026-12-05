@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from videocaptioner.core.entities import BatchTaskType
+from videocaptioner.core.entities import BatchTaskStatus, BatchTaskType
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.thread.batch_process_thread import (
     BatchProcessThread,
@@ -73,6 +73,31 @@ class TestIsCompleted:
         expected.parent.mkdir(parents=True, exist_ok=True)
         expected.write_bytes(b"")
         assert thread._is_completed(task)
+
+
+class TestTaskLifecycle:
+    def test_error_in_completion_check_is_failed_not_dropped(self, tmp_path, qapp):
+        """An exception before RUNNING must still route through error handling."""
+        video = tmp_path / "a.mp4"
+        video.write_bytes(b"")
+        thread = BatchProcessThread()
+        task = BatchTask(str(video), BatchTaskType.TRANSCRIBE)
+
+        def broken(*args, **kwargs):
+            raise KeyError("broken config")
+
+        thread._is_completed = broken
+        thread._on_error_wrapper = lambda t, e: None  # capture, no retry timer
+        thread._process_task(task)
+        # Error handler was reached (status left RUNNING), not silently dropped.
+        assert task.status == BatchTaskStatus.RUNNING
+
+    def test_finished_after_cancel_does_not_mark_complete(self, tmp_path, qapp):
+        thread = BatchProcessThread()
+        task = BatchTask(str(tmp_path / "a.mp4"), BatchTaskType.TRANSCRIBE)
+        task.status = BatchTaskStatus.CANCELLED
+        thread._on_finished_wrapper(task)
+        assert task.status == BatchTaskStatus.CANCELLED
 
 
 class TestShouldRetry:
