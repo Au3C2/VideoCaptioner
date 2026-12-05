@@ -231,29 +231,53 @@ class BaseTranslator(ABC):
     def _safe_translate_chunk(
         self, chunk: List[SubtitleProcessData]
     ) -> List[SubtitleProcessData]:
-        """安全的翻译块"""
+        """Translate a chunk with cache and batch-splitting retry."""
         try:
-            cache_key = self._get_cache_key(chunk)
-            try:
-                cached_result = self._cache.get(cache_key, default=None)
-            except Exception:
-                # Graceful degradation: corrupted cache (e.g. old pickle from app→videocaptioner rename)
-                cached_result = None
-                self._cache.delete(cache_key)
-            if cached_result is not None:
-                return cached_result
-
-            result = self._translate_chunk(chunk)
-
-            if self.update_callback:
-                self.update_callback(result)
-
-            self._cache.set(cache_key, result, expire=86400 * 7)
-            return result
-
+            return self._translate_chunk_cached(chunk)
         except Exception as e:
             logger.exception(f"Translation failed: {str(e)}")
             raise
+
+    def _translate_chunk_cached(
+        self, chunk: List[SubtitleProcessData]
+    ) -> List[SubtitleProcessData]:
+        """Cached translation; on failure, split the chunk and retry halves.
+
+        A failing batch is recursively halved until it succeeds or reaches a
+        single item. Successful sub-batches are cached individually, so later
+        runs only retry the parts that actually failed.
+        """
+        cache_key = self._get_cache_key(chunk)
+        try:
+            cached_result = self._cache.get(cache_key, default=None)
+        except Exception:
+            # Graceful degradation: corrupted cache (e.g. old pickle from app→videocaptioner rename)
+            cached_result = None
+            self._cache.delete(cache_key)
+        if cached_result is not None:
+            return cached_result
+
+        try:
+            result = self._translate_chunk(chunk)
+        except Exception as exc:
+            if len(chunk) <= 1 or not self.is_running:
+                raise
+            logger.warning(
+                "Translation chunk of %d items failed (%s); splitting into "
+                "smaller batches",
+                len(chunk),
+                exc,
+            )
+            mid = len(chunk) // 2
+            return self._translate_chunk_cached(
+                chunk[:mid]
+            ) + self._translate_chunk_cached(chunk[mid:])
+
+        if self.update_callback:
+            self.update_callback(result)
+
+        self._cache.set(cache_key, result, expire=86400 * 7)
+        return result
 
     @staticmethod
     def _set_segments_translated_text(
