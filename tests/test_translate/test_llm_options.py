@@ -136,7 +136,7 @@ class TestRequestBuilding:
                 PLAIN_MESSAGES, "demo-model", 1, reasoning_effort="off"
             )
         request_kwargs = create.call_args.args[3]
-        assert request_kwargs["thinking"] == {"type": "disabled"}
+        assert request_kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
         assert "reasoning_effort" not in request_kwargs
 
     def test_thinking_rejected_falls_back(self):
@@ -149,7 +149,7 @@ class TestRequestBuilding:
                 PLAIN_MESSAGES, "demo-model", 1, reasoning_effort="off"
             )
         assert create.call_count == 2
-        assert "thinking" not in create.call_args.args[3]
+        assert "extra_body" not in create.call_args.args[3]
 
     def test_response_format_rejected_falls_back(self):
         error = _bad_request("unsupported parameter: response_format")

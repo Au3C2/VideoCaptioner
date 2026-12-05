@@ -117,8 +117,8 @@ def _call_llm_api(
     """实际调用 LLM API（带重试）"""
     request_kwargs = dict(kwargs)
     if reasoning_effort == "off":
-        # DeepSeek/Qwen-style gateways disable thinking explicitly.
-        request_kwargs["thinking"] = {"type": "disabled"}
+        # Non-standard fields must go through extra_body for the OpenAI SDK.
+        request_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
     elif reasoning_effort and reasoning_effort != "auto":
         request_kwargs["reasoning_effort"] = reasoning_effort
 
@@ -148,17 +148,22 @@ def _call_llm_api(
                     "Server rejected response_format; retrying without it"
                 )
                 dropped = True
-            if "thinking" in request_kwargs and any(
-                marker in text
-                for marker in (
-                    "thinking",
-                    "thought",
-                    "extra inputs",
-                    "unexpected",
-                    "not permitted",
+            extra_body = request_kwargs.get("extra_body")
+            if (
+                isinstance(extra_body, dict)
+                and "thinking" in extra_body
+                and any(
+                    marker in text
+                    for marker in (
+                        "thinking",
+                        "thought",
+                        "extra inputs",
+                        "unexpected",
+                        "not permitted",
+                    )
                 )
             ):
-                request_kwargs.pop("thinking")
+                request_kwargs.pop("extra_body")
                 logger.warning("Server rejected 'thinking'; retrying without it")
                 dropped = True
             if (
