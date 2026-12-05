@@ -17,6 +17,16 @@ from videocaptioner.core.utils import cache
 cache.disable_cache()
 
 
+@pytest.fixture(autouse=True)
+def _reset_llm_request_options():
+    """Keep process-wide LLM request options isolated between tests."""
+    from videocaptioner.core.llm.options import reset_llm_options
+
+    reset_llm_options()
+    yield
+    reset_llm_options()
+
+
 @pytest.fixture
 def sample_asr_data():
     """Create sample ASR data for translation testing."""

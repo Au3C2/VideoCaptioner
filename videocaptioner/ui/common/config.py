@@ -32,6 +32,7 @@ from videocaptioner.core.entities import (
     VideoQualityEnum,
     WhisperModelEnum,
 )
+from videocaptioner.core.llm import REASONING_EFFORT_CHOICES
 from videocaptioner.core.translate.types import TargetLanguage
 from videocaptioner.core.utils.platform_utils import get_available_transcribe_models
 
@@ -94,7 +95,7 @@ class Config(QConfig):
         "LLM",
         "ReasoningEffort",
         "auto",
-        OptionsValidator(["auto", "minimal", "low", "medium", "high"]),
+        OptionsValidator(list(REASONING_EFFORT_CHOICES)),
     )
     llm_structured_output = ConfigItem(
         "LLM", "StructuredOutput", False, BoolValidator()

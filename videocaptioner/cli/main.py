@@ -644,14 +644,23 @@ def _load_config(args: argparse.Namespace) -> dict:
 
     # Expose request options so every call_llm uses the latest CLI config.
     from videocaptioner.cli.config import get as get_config_value
-    from videocaptioner.core.llm import register_llm_options_provider
-
-    register_llm_options_provider(
-        lambda: (
-            get_config_value(config, "llm.reasoning_effort", "auto"),
-            bool(get_config_value(config, "llm.structured_output", False)),
-        )
+    from videocaptioner.core.llm import (
+        REASONING_EFFORT_CHOICES,
+        register_llm_options_provider,
     )
+
+    effort = str(
+        get_config_value(config, "llm.reasoning_effort", "auto") or "auto"
+    ).strip()
+    if effort not in REASONING_EFFORT_CHOICES:
+        effort = "auto"
+    structured_raw = get_config_value(config, "llm.structured_output", False)
+    structured = (
+        structured_raw
+        if isinstance(structured_raw, bool)
+        else str(structured_raw).strip().lower() in ("1", "true", "yes", "on")
+    )
+    register_llm_options_provider(lambda: (effort, structured))
     return config
 
 

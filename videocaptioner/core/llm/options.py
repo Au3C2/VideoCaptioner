@@ -8,6 +8,10 @@ register a provider so the latest user configuration is always used.
 import threading
 from typing import Callable, Optional, Tuple
 
+from videocaptioner.core.utils.logger import setup_logger
+
+logger = setup_logger("llm_options")
+
 DEFAULT_REASONING_EFFORT = "auto"
 DEFAULT_STRUCTURED_OUTPUT = False
 REASONING_EFFORT_CHOICES = ("auto", "minimal", "low", "medium", "high")
@@ -52,6 +56,10 @@ def get_llm_options() -> Tuple[str, bool]:
             return str(effort or DEFAULT_REASONING_EFFORT), bool(structured)
         except Exception:
             # A broken provider must not break LLM calls.
+            logger.warning(
+                "LLM options provider failed; using static options",
+                exc_info=True,
+            )
             pass
     with _lock:
         return _reasoning_effort, _structured_output

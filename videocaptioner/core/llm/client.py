@@ -81,19 +81,11 @@ def before_sleep_log(retry_state: RetryCallState) -> None:
     )
 
 
-def _ensure_json_instruction(messages: List[dict]) -> List[dict]:
-    """Append a JSON-output reminder when structured output is enabled.
-
-    Returns a new list so the caller's messages and cache keys stay unchanged.
-    """
-    if not messages:
-        return messages
-    first = dict(messages[0])
-    content = str(first.get("content", ""))
-    if "json" in content.lower():
-        return messages
-    first["content"] = content.rstrip() + "\n\nRespond with a single JSON object."
-    return [first, *messages[1:]]
+def _messages_request_json(messages: List[dict]) -> bool:
+    """Return True when any message explicitly asks for JSON output."""
+    return any(
+        "json" in str(message.get("content", "")).lower() for message in messages
+    )
 
 
 def _create_completion(
@@ -127,30 +119,39 @@ def _call_llm_api(
     if reasoning_effort and reasoning_effort != "auto":
         request_kwargs["reasoning_effort"] = reasoning_effort
 
-    request_messages = messages
-    if structured_output:
+    # Structured output only applies to JSON-oriented prompts. Plain-text tasks
+    # such as sentence splitting keep their original output format.
+    if structured_output and _messages_request_json(messages):
         request_kwargs["response_format"] = {"type": "json_object"}
-        request_messages = _ensure_json_instruction(messages)
 
-    try:
-        response = _create_completion(
-            request_messages, model, temperature, request_kwargs
-        )
-    except openai.BadRequestError as exc:
-        # Some OpenAI-compatible servers reject these optional parameters.
-        text = str(exc).lower()
-        dropped = False
-        if "response_format" in request_kwargs and "response_format" in text:
-            request_kwargs.pop("response_format")
-            dropped = True
-        if "reasoning_effort" in request_kwargs and "reasoning_effort" in text:
-            request_kwargs.pop("reasoning_effort")
-            dropped = True
-        if not dropped:
-            raise
-        response = _create_completion(
-            request_messages, model, temperature, request_kwargs
-        )
+    max_attempts = 3
+    response = None
+    for attempt in range(max_attempts):
+        try:
+            response = _create_completion(
+                messages, model, temperature, request_kwargs
+            )
+            break
+        except openai.APIStatusError as exc:
+            # Some OpenAI-compatible servers reject these optional parameters.
+            text = str(exc).lower()
+            dropped = False
+            if "response_format" in request_kwargs and any(
+                marker in text
+                for marker in ("response_format", "response format", "json_object")
+            ):
+                request_kwargs.pop("response_format")
+                dropped = True
+            if (
+                "reasoning_effort" in request_kwargs
+                and "reasoning_effort" in text
+            ):
+                request_kwargs.pop("reasoning_effort")
+                dropped = True
+            if not dropped or attempt == max_attempts - 1:
+                raise
+    if response is None:
+        raise RuntimeError("LLM request failed")
 
     # 记录响应内容
     log_llm_response(response)

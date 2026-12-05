@@ -28,7 +28,7 @@ from videocaptioner.core.constant import (
     INFOBAR_DURATION_WARNING,
 )
 from videocaptioner.core.entities import LLMServiceEnum, TranscribeModelEnum, TranslatorServiceEnum
-from videocaptioner.core.llm import check_whisper_connection
+from videocaptioner.core.llm import REASONING_EFFORT_CHOICES, check_whisper_connection
 from videocaptioner.core.llm.check_llm import check_llm_connection, get_available_models
 from videocaptioner.core.utils.cache import disable_cache, enable_cache
 from videocaptioner.ui.common.config import cfg
@@ -420,7 +420,7 @@ class SettingInterface(ScrollArea):
             FIF.ROBOT,
             self.tr("思考强度"),
             self.tr("部分模型支持；auto 表示不指定，由服务端决定"),
-            texts=["auto", "minimal", "low", "medium", "high"],
+            texts=list(REASONING_EFFORT_CHOICES),
             parent=self.llmGroup,
         )
         self.reasoningEffortCard.comboBox.setMinimumWidth(150)
