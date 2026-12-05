@@ -883,7 +883,12 @@ class SubtitleInterface(QWidget):
         self.progress_bar.reset()
 
         file_name = Path(self.subtitle_path).name if self.subtitle_path else ""
-        self._retranslate_thread = RetranslateThread(selected_data, config, file_name)
+        source_path = ""
+        if self.task:
+            source_path = str(self.task.video_path or self.subtitle_path or "")
+        self._retranslate_thread = RetranslateThread(
+            selected_data, config, file_name, source_path
+        )
         self._retranslate_thread.finished.connect(self._on_retranslate_finished)
         self._retranslate_thread.progress.connect(self.on_subtitle_optimization_progress)
         self._retranslate_thread.error.connect(self._on_retranslate_error)
