@@ -240,34 +240,45 @@ class LLMTranslator(BaseTranslator):
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": json.dumps(subtitle_dict, ensure_ascii=False)},
         ]
-        last_response_dict = None
+        error_message = ""
         # llm 反馈循环
         for _ in range(self.MAX_STEPS):
             response = call_llm(messages=messages, model=self.model)
-            response_dict = json_repair.loads(
-                response.choices[0].message.content.strip()
-            )
-            last_response_dict = response_dict
+            choice = response.choices[0]
+            finish_reason = getattr(choice, "finish_reason", None)
+            content = (choice.message.content or "").strip()
+            response_dict = json_repair.loads(content)
             is_valid, error_message = self._validate_llm_response(
                 response_dict, subtitle_dict
             )
             if is_valid:
                 return response_dict
-            else:
-                messages.append(
-                    {
-                        "role": "assistant",
-                        "content": json.dumps(response_dict, ensure_ascii=False),
-                    }
+            if finish_reason == "length":
+                # Truncated output cannot be fixed by re-prompting; let the
+                # caller split the batch into smaller pieces.
+                raise RuntimeError(
+                    f"LLM response truncated (finish_reason=length) for "
+                    f"{len(subtitle_dict)} items"
                 )
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": f"Error: {error_message}\n\nFix the errors above and output ONLY a valid JSON dictionary with ALL {len(subtitle_dict)} keys",
-                    }
-                )
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": json.dumps(response_dict, ensure_ascii=False),
+                }
+            )
+            messages.append(
+                {
+                    "role": "user",
+                    "content": f"Error: {error_message}\n\nFix the errors above and output ONLY a valid JSON dictionary with ALL {len(subtitle_dict)} keys",
+                }
+            )
 
-        return last_response_dict
+        # After MAX_STEPS the result is still invalid; raise so the caller can
+        # split the batch instead of silently returning partial output.
+        raise RuntimeError(
+            f"LLM translation incomplete after {self.MAX_STEPS} attempts: "
+            f"{error_message}"
+        )
 
     def _validate_llm_response(
         self, response_dict: Any, subtitle_dict: Dict[str, str]
