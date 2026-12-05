@@ -82,10 +82,15 @@ def before_sleep_log(retry_state: RetryCallState) -> None:
 
 
 def _messages_request_json(messages: List[dict]) -> bool:
-    """Return True when any message explicitly asks for JSON output."""
-    return any(
-        "json" in str(message.get("content", "")).lower() for message in messages
-    )
+    """Return True when the system prompt explicitly asks for JSON output.
+
+    Only the system prompt is inspected: user content may legitimately contain
+    the word "json" (e.g. a technical tutorial) without requiring JSON output.
+    """
+    for message in messages:
+        if message.get("role") == "system":
+            return "json" in str(message.get("content", "")).lower()
+    return False
 
 
 def _create_completion(
@@ -166,9 +171,13 @@ def _call_llm_api(
                 request_kwargs.pop("extra_body")
                 logger.warning("Server rejected 'thinking'; retrying without it")
                 dropped = True
-            if (
-                "reasoning_effort" in request_kwargs
-                and "reasoning_effort" in text
+            if "reasoning_effort" in request_kwargs and any(
+                marker in text
+                for marker in (
+                    "reasoning_effort",
+                    "reasoning effort",
+                    "reasoning.effort",
+                )
             ):
                 request_kwargs.pop("reasoning_effort")
                 logger.warning(

@@ -13,6 +13,7 @@ ${custom_prompt}
 </terminology_and_requirements>
 
 <output_format>
+Return a valid JSON object mapping subtitle numbers to translations:
 {
   "0": "Translated Subtitle 1",
   "1": "Translated Subtitle 2",

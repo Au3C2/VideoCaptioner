@@ -75,6 +75,13 @@ class TestJsonDetection:
     def test_plain_text_prompt(self):
         assert llm_client._messages_request_json(PLAIN_MESSAGES) is False
 
+    def test_user_text_mentioning_json_is_ignored(self):
+        messages = [
+            {"role": "system", "content": "Split sentences, separate with <br>."},
+            {"role": "user", "content": "This line talks about JSON format."},
+        ]
+        assert llm_client._messages_request_json(messages) is False
+
 
 class TestRequestBuilding:
     def test_reasoning_effort_and_response_format(self):

@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import json_repair
 import openai
 
-from videocaptioner.core.llm import call_llm
+from videocaptioner.core.llm import call_llm, get_llm_options
 from videocaptioner.core.prompts import get_prompt
 from videocaptioner.core.translate.base import BaseTranslator, SubtitleProcessData, logger
 from videocaptioner.core.translate.types import TargetLanguage
@@ -236,6 +236,17 @@ class LLMTranslator(BaseTranslator):
             )
         return "\n\n".join(parts)
 
+    def _is_retryable_chunk_error(self, exc: Exception) -> bool:
+        """Only truncation/incomplete-output errors benefit from splitting."""
+        non_retryable = (
+            openai.RateLimitError,
+            openai.AuthenticationError,
+            openai.PermissionDeniedError,
+            openai.NotFoundError,
+            openai.APIConnectionError,
+        )
+        return not isinstance(exc, non_retryable)
+
     def _agent_loop(
         self, system_prompt: str, subtitle_dict: Dict[str, str]
     ) -> Dict[str, str]:
@@ -252,11 +263,6 @@ class LLMTranslator(BaseTranslator):
             finish_reason = getattr(choice, "finish_reason", None)
             content = (choice.message.content or "").strip()
             response_dict = json_repair.loads(content)
-            is_valid, error_message = self._validate_llm_response(
-                response_dict, subtitle_dict
-            )
-            if is_valid:
-                return response_dict
             if finish_reason == "length":
                 # Truncated output cannot be fixed by re-prompting; let the
                 # caller split the batch into smaller pieces.
@@ -264,6 +270,11 @@ class LLMTranslator(BaseTranslator):
                     f"LLM response truncated (finish_reason=length) for "
                     f"{len(subtitle_dict)} items"
                 )
+            is_valid, error_message = self._validate_llm_response(
+                response_dict, subtitle_dict
+            )
+            if is_valid:
+                return response_dict
             messages.append(
                 {
                     "role": "assistant",
@@ -376,9 +387,18 @@ class LLMTranslator(BaseTranslator):
             return False
         if self.target_language == TargetLanguage.JAPANESE:
             return False
-        return len(original) >= 2 and any(
-            "\u3040" <= ch <= "\u30ff" for ch in original
-        )
+        return len(original) >= 2 and self._has_kana_letter(original)
+
+    @staticmethod
+    def _has_kana_letter(text: str) -> bool:
+        """True when text contains kana letters (excluding ・ and ー marks)."""
+        for char in text:
+            code = ord(char)
+            if 0x3041 <= code <= 0x3096:  # hiragana letters
+                return True
+            if 0x30A1 <= code <= 0x30FA:  # katakana letters
+                return True
+        return False
 
     def _translate_chunk_single(
         self, subtitle_chunk: List[SubtitleProcessData]
@@ -415,7 +435,9 @@ class LLMTranslator(BaseTranslator):
         if self.enhanced_context:
             signature = self._enhanced_signature or "empty"
             enhanced = f":enhanced:{signature[:16]}"
+        reasoning_effort, structured_output = get_llm_options()
         return (
             f"{class_name}:{TRANSLATION_CACHE_VERSION}:"
-            f"{chunk_key}:{lang}:{model}{enhanced}"
+            f"{chunk_key}:{lang}:{model}:{reasoning_effort}:"
+            f"{int(structured_output)}{enhanced}"
         )

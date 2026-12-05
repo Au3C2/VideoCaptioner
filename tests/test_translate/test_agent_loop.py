@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx
+import openai
 import pytest
 
 from videocaptioner.core.translate.llm_translator import LLMTranslator
@@ -61,9 +63,9 @@ class TestUntranslatedDetection:
 
     def test_glossary_term_allowed_to_stay_same(self):
         translator = self._translator()
-        translator.glossary = {"中平": "中平"}
+        translator.glossary = {"えば": "えば"}
         valid, _ = translator._validate_llm_response(
-            {"1": "中平"}, {"1": "中平"}
+            {"1": "えば"}, {"1": "えば"}
         )
         assert valid is True
 
@@ -101,6 +103,15 @@ class TestAgentLoop:
             with pytest.raises(RuntimeError, match="truncated"):
                 translator._agent_loop("sys", {"1": "x", "2": "y"})
 
+    def test_truncated_with_complete_keys_raises(self):
+        translator = _translator()
+        with patch(
+            "videocaptioner.core.translate.llm_translator.call_llm",
+            return_value=_response('{"1": "a", "2": "b"}', finish_reason="length"),
+        ):
+            with pytest.raises(RuntimeError, match="truncated"):
+                translator._agent_loop("sys", {"1": "x", "2": "y"})
+
     def test_incomplete_result_raises_after_attempts(self):
         translator = _translator()
         with patch(
@@ -110,3 +121,18 @@ class TestAgentLoop:
             with pytest.raises(RuntimeError, match="incomplete"):
                 translator._agent_loop("sys", {"1": "x", "2": "y"})
         assert mocked.call_count == translator.MAX_STEPS
+
+
+class TestErrorClassification:
+    def test_rate_limit_not_retryable(self):
+        request = httpx.Request("POST", "http://localhost/v1/chat/completions")
+        response = httpx.Response(429, request=request)
+        error = openai.RateLimitError("limited", response=response, body=None)
+        translator = _translator()
+        assert translator._is_retryable_chunk_error(error) is False
+
+    def test_truncation_error_is_retryable(self):
+        translator = _translator()
+        assert (
+            translator._is_retryable_chunk_error(RuntimeError("truncated")) is True
+        )

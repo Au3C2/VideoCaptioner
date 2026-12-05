@@ -47,6 +47,21 @@ def _chunk(size: int):
     ]
 
 
+class SelectiveFailTranslator(FakeTranslator):
+    """Translator that only fails when the chunk contains item 17."""
+
+    def __init__(self):
+        super().__init__(max_ok_size=10**9)
+
+    def _translate_chunk(self, chunk):
+        self.calls.append(len(chunk))
+        if any(item.index == 17 for item in chunk):
+            raise RuntimeError("item 17 fails")
+        for item in chunk:
+            item.translated_text = item.original_text.upper()
+        return chunk
+
+
 class TestSplitRetry:
     def test_splits_until_success(self):
         translator = FakeTranslator(max_ok_size=2)
@@ -55,11 +70,17 @@ class TestSplitRetry:
         assert all(item.translated_text for item in result)
         assert translator.calls == [4, 2, 2]
 
-    def test_single_item_failure_raises(self):
+    def test_single_item_failure_returns_untranslated(self):
         translator = FakeTranslator(max_ok_size=0)
-        with pytest.raises(RuntimeError):
-            translator._safe_translate_chunk(_chunk(2))
-        assert translator.calls[-1] == 1
+        result = translator._safe_translate_chunk(_chunk(2))
+        assert len(result) == 2
+        assert all(not item.translated_text for item in result)
+
+    def test_partial_success_is_kept(self):
+        translator = SelectiveFailTranslator()
+        result = translator._safe_translate_chunk(_chunk(20))
+        failed = [item.index for item in result if not item.translated_text]
+        assert failed == [17]
 
     def test_successful_subchunks_are_cached(self):
         first = FakeTranslator(max_ok_size=2)

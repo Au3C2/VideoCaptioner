@@ -653,6 +653,11 @@ def _load_config(args: argparse.Namespace) -> dict:
         get_config_value(config, "llm.reasoning_effort", "auto") or "auto"
     ).strip()
     if effort not in REASONING_EFFORT_CHOICES:
+        import logging
+
+        logging.getLogger("videocaptioner.cli").warning(
+            "Invalid llm.reasoning_effort '%s'; falling back to auto", effort
+        )
         effort = "auto"
     structured_raw = get_config_value(config, "llm.structured_output", False)
     structured = (

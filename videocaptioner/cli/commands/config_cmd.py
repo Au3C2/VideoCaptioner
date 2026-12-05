@@ -220,6 +220,8 @@ def _user_facing_config(config_data: dict) -> dict:
             "api_key": config_data["llm"]["api_key"],
             "api_base": config_data["llm"]["api_base"],
             "model": config_data["llm"]["model"],
+            "reasoning_effort": config_data["llm"]["reasoning_effort"],
+            "structured_output": config_data["llm"]["structured_output"],
         },
         "whisper_api": {
             "api_key": config_data["whisper_api"]["api_key"],

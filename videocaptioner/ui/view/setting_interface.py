@@ -414,7 +414,7 @@ class SettingInterface(ScrollArea):
                 "model": model_card,
             }
 
-        # 请求选项：思考强度与结构化输出
+        # Request options: reasoning effort and structured output
         self.reasoningEffortCard = ComboBoxSettingCard(
             cfg.llm_reasoning_effort,
             FIF.ROBOT,
@@ -445,7 +445,7 @@ class SettingInterface(ScrollArea):
         # 初始化显示状态
         self.__onLLMServiceChanged(self.llmServiceCard.comboBox.currentText())
 
-        # 让所有 LLM 请求读取最新的请求选项
+        # Let every LLM call read the latest request options.
         from videocaptioner.core.llm import register_llm_options_provider
 
         register_llm_options_provider(
