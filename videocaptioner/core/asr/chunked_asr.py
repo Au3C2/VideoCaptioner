@@ -23,6 +23,9 @@ MS_PER_SECOND = 1000
 DEFAULT_CHUNK_LENGTH_SEC = 60 * 10  # 10 minutes
 DEFAULT_CHUNK_OVERLAP_SEC = 10  # 10秒重叠
 DEFAULT_CHUNK_CONCURRENCY = 3  # 3个并发
+# Container decode (MP3/AAC) can add a few milliseconds to the nominal
+# duration; ignore tails no longer than this to avoid a tiny extra chunk.
+TAIL_TOLERANCE_MS = 1000
 
 
 class ChunkedASR:
@@ -150,8 +153,9 @@ class ChunkedASR:
             # 下一个块的起始位置（有重叠）
             start_ms += self.chunk_length_ms - self.chunk_overlap_ms
 
-            # 如果已到末尾，停止
-            if end_ms >= total_duration_ms:
+            # 如果已到末尾，停止；解码抖动产生的极短尾部也忽略。
+            remaining_ms = total_duration_ms - start_ms
+            if remaining_ms <= self.chunk_overlap_ms + TAIL_TOLERANCE_MS:
                 break
 
         # logger.debug(f"音频切割完成，共 {len(chunks)} 个块")
