@@ -253,6 +253,9 @@ class Config(QConfig):
     enhanced_context = ConfigItem("Subtitle", "EnhancedContext", False, BoolValidator())
     glossary_text = ConfigItem("Subtitle", "GlossaryText", "")
 
+    # ------------------- 批量配置 -------------------
+    skip_completed = ConfigItem("Batch", "SkipCompleted", True, BoolValidator())
+
     # ------------------- 字幕合成配置 -------------------
     soft_subtitle = ConfigItem("Video", "SoftSubtitle", False, BoolValidator())
     need_video = ConfigItem("Video", "NeedVideo", True, BoolValidator())

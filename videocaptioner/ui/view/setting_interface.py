@@ -76,6 +76,8 @@ class SettingInterface(ScrollArea):
         )
         # 保存配置组
         self.saveGroup = SettingCardGroup(self.tr("保存配置"), self.scrollWidget)
+        # 批量处理组
+        self.batchGroup = SettingCardGroup(self.tr("批量处理"), self.scrollWidget)
         # 个性化组
         self.personalGroup = SettingCardGroup(self.tr("个性化"), self.scrollWidget)
         # 关于组
@@ -155,6 +157,18 @@ class SettingInterface(ScrollArea):
             self.tr("硬字幕视频合成时的质量等级（质量越高文件越大，编码时间越长）"),
             texts=[quality.value for quality in cfg.video_quality.validator.options],  # type: ignore
             parent=self.subtitleGroup,
+        )
+
+        # 批量处理配置卡片
+        self.skipCompletedCard = SwitchSettingCard(
+            FIF.PLAY,
+            self.tr("跳过已完成任务"),
+            self.tr(
+                "开启时，输出文件已存在的任务直接标记为完成；"
+                "关闭时，批量任务重新执行完整流程并覆盖已有结果"
+            ),
+            cfg.skip_completed,
+            self.batchGroup,
         )
 
         # 保存配置卡片
@@ -248,6 +262,8 @@ class SettingInterface(ScrollArea):
 
         self.saveGroup.addSettingCard(self.savePathCard)
         self.saveGroup.addSettingCard(self.cacheEnabledCard)
+
+        self.batchGroup.addSettingCard(self.skipCompletedCard)
 
         self.personalGroup.addSettingCard(self.themeCard)
         self.personalGroup.addSettingCard(self.themeColorCard)
@@ -652,6 +668,7 @@ class SettingInterface(ScrollArea):
         self.expandLayout.addWidget(self.translateGroup)
         self.expandLayout.addWidget(self.subtitleGroup)
         self.expandLayout.addWidget(self.saveGroup)
+        self.expandLayout.addWidget(self.batchGroup)
         self.expandLayout.addWidget(self.personalGroup)
         self.expandLayout.addWidget(self.aboutGroup)
 
