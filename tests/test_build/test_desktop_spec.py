@@ -24,7 +24,7 @@ def _list_assignment(tree: ast.Module, name: str) -> list[object]:
 def test_onnxruntime_is_pinned_for_packaging() -> None:
     """onnxruntime 1.32 crashes PyInstaller analysis on Windows/Python 3.12."""
     data = tomllib.loads(PYPROJECT_PATH.read_text(encoding="utf-8"))
-    assert "onnxruntime==1.24.3" in data["project"]["dependencies"]
+    assert "onnxruntime==1.23.2" in data["project"]["dependencies"]
 
 
 def test_onnxruntime_not_excluded_from_desktop_bundle() -> None:
