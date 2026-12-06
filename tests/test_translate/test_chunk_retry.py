@@ -5,6 +5,7 @@ from diskcache import Cache
 
 from videocaptioner.core.entities import SubtitleProcessData
 from videocaptioner.core.translate.base import BaseTranslator
+from videocaptioner.core.translate.llm_translator import ContentFilteredError
 from videocaptioner.core.translate.types import TargetLanguage
 
 
@@ -62,6 +63,21 @@ class SelectiveFailTranslator(FakeTranslator):
         return chunk
 
 
+class ContentFilteredTranslator(FakeTranslator):
+    """Translator that raises ContentFilteredError until single items."""
+
+    def __init__(self):
+        super().__init__(max_ok_size=1)
+
+    def _translate_chunk(self, chunk):
+        self.calls.append(len(chunk))
+        if len(chunk) > 1:
+            raise ContentFilteredError("blocked")
+        for item in chunk:
+            item.translated_text = item.original_text.upper()
+        return chunk
+
+
 class TestSplitRetry:
     def test_splits_until_success(self):
         translator = FakeTranslator(max_ok_size=2)
@@ -81,6 +97,12 @@ class TestSplitRetry:
         result = translator._safe_translate_chunk(_chunk(20))
         failed = [item.index for item in result if not item.translated_text]
         assert failed == [17]
+
+    def test_content_filtered_error_splits_to_single_items(self):
+        translator = ContentFilteredTranslator()
+        result = translator._safe_translate_chunk(_chunk(2))
+        assert translator.calls == [2, 1, 1]
+        assert all(item.translated_text for item in result)
 
     def test_successful_subchunks_are_cached(self):
         first = FakeTranslator(max_ok_size=2)

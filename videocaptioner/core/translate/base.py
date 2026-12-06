@@ -215,7 +215,10 @@ class BaseTranslator(ABC):
                     1 for item in result if not (item.translated_text or "").strip()
                 )
             except Exception as e:
-                logger.error(f"Translation chunk failed: {e}")
+                if getattr(e, "is_content_filter", False):
+                    logger.warning("Translation chunk blocked: %s", e)
+                else:
+                    logger.error(f"Translation chunk failed: {e}")
                 failed_count += len(future_to_chunk[future])
                 translated_list.extend(future_to_chunk[future])
 

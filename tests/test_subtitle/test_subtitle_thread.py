@@ -6,6 +6,7 @@ This module tests the subtitle processing thread which handles:
 - Subtitle translation (Google, Bing, LLM)
 """
 
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -13,6 +14,7 @@ from pathlib import Path
 import pytest
 from PyQt5.QtCore import QEventLoop, QTimer
 
+from videocaptioner.core.asr.asr_data import ASRData, ASRDataSeg
 from videocaptioner.core.entities import (
     SubtitleConfig,
     SubtitleTask,
@@ -20,6 +22,7 @@ from videocaptioner.core.entities import (
 )
 from videocaptioner.core.llm.check_llm import get_available_models
 from videocaptioner.core.translate.types import TargetLanguage
+from videocaptioner.ui.thread import subtitle_thread
 from videocaptioner.ui.thread.subtitle_thread import SubtitleThread
 
 # Load environment variables
@@ -106,6 +109,77 @@ def subtitle_file():
     )
     assert fixture_path.exists(), f"Fixture not found: {fixture_path}"
     return str(fixture_path)
+
+
+class TestUntranslatedManifest:
+    def test_writes_sidecar_and_log_then_clears_stale_sidecar(self, tmp_path, monkeypatch):
+        log_dir = tmp_path / "logs"
+        monkeypatch.setattr(subtitle_thread, "LOG_PATH", log_dir)
+        task = SubtitleTask(
+            task_id="abc12345",
+            video_path=str(tmp_path / "a.mp4"),
+            output_path=str(tmp_path / "out" / "a.ass"),
+        )
+        asr_data = ASRData(
+            [
+                ASRDataSeg("原文", 0, 1000, "译文"),
+                ASRDataSeg("漏译", 1000, 2000, ""),
+            ]
+        )
+        subtitle_thread._write_untranslated_manifest(task, asr_data)
+
+        sidecar = tmp_path / "out" / "a-untranslated.json"
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        assert payload["task_id"] == "abc12345"
+        assert payload["failed_count"] == 1
+        assert payload["segments"][0]["index"] == 2
+
+        log_path = log_dir / "untranslated.jsonl"
+        record = json.loads(log_path.read_text(encoding="utf-8").strip())
+        assert record["file_name"] == "a.mp4"
+        assert record["failed_count"] == 1
+
+        asr_data.segments[1].translated_text = "补译"
+        subtitle_thread._write_untranslated_manifest(task, asr_data)
+        assert not sidecar.exists()
+        assert len(log_path.read_text(encoding="utf-8").splitlines()) == 1
+
+    def test_manifest_is_written_when_translation_raises(
+        self, subtitle_file, output_dir, base_config, monkeypatch, tmp_path
+    ):
+        log_dir = tmp_path / "logs"
+        monkeypatch.setattr(subtitle_thread, "LOG_PATH", log_dir)
+
+        class RaisingTranslator:
+            def translate_subtitle(self, asr_data):
+                raise RuntimeError("severe translation failure")
+
+        monkeypatch.setattr(
+            subtitle_thread,
+            "create_translator_from_config",
+            lambda *args, **kwargs: RaisingTranslator(),
+        )
+
+        config = base_config
+        config.need_translate = True
+        config.translator_service = TranslatorServiceEnum.GOOGLE
+        config.target_language = TargetLanguage.SIMPLIFIED_CHINESE
+        output_path = str(Path(output_dir) / "severe_failure.srt")
+        task = SubtitleTask(
+            task_id="severe01",
+            subtitle_path=subtitle_file,
+            subtitle_config=config,
+            output_path=output_path,
+            need_next_task=False,
+        )
+        results = run_thread_with_timeout(SubtitleThread(task))
+
+        assert "error" in results
+        sidecar = Path(output_path).with_name("severe_failure-untranslated.json")
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        assert payload["failed_count"] == payload["total_segments"]
+        assert payload["task_id"] == "severe01"
+        assert (log_dir / "untranslated.jsonl").exists()
 
 
 @pytest.fixture
