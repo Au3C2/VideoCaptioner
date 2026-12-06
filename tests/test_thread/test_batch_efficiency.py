@@ -75,6 +75,52 @@ class TestIsCompleted:
         assert thread._is_completed(task)
 
 
+class TestSkipCompleted:
+    def test_default_enabled(self):
+        assert cfg.skip_completed.defaultValue is True
+
+    def test_skip_when_enabled_and_output_exists(self, tmp_path, qapp, monkeypatch):
+        monkeypatch.setattr(cfg.skip_completed, "value", True)
+        video = tmp_path / "a.mp4"
+        video.write_bytes(b"")
+        thread = BatchProcessThread()
+        task = BatchTask(str(video), BatchTaskType.TRANSCRIBE)
+        expected = Path(thread.factory.create_transcribe_task(str(video)).output_path)
+        expected.write_text("", encoding="utf-8")
+
+        progress_events: list[tuple[str, int]] = []
+
+        def on_progress(path: str, value: int, message: str) -> None:
+            progress_events.append((path, value))
+
+        thread.task_progress.connect(on_progress)
+        thread._process_task(task)
+
+        assert task.status == BatchTaskStatus.COMPLETED
+        assert task.progress == 100
+        assert progress_events == [(str(video), 100)]
+
+    def test_no_skip_when_disabled(self, tmp_path, qapp, monkeypatch):
+        monkeypatch.setattr(cfg.skip_completed, "value", False)
+        video = tmp_path / "b.mp4"
+        video.write_bytes(b"")
+        thread = BatchProcessThread()
+        task = BatchTask(str(video), BatchTaskType.TRANSCRIBE)
+        expected = Path(thread.factory.create_transcribe_task(str(video)).output_path)
+        expected.write_text("", encoding="utf-8")
+
+        def broken(*args, **kwargs):
+            raise AssertionError("_is_completed must not be called when disabled")
+
+        handled = []
+        thread._is_completed = broken
+        thread._handle_transcribe_task = lambda t: handled.append(t)
+        thread._process_task(task)
+
+        assert handled == [task]
+        assert task.status == BatchTaskStatus.RUNNING
+
+
 class TestTaskLifecycle:
     def test_error_in_completion_check_is_failed_not_dropped(self, tmp_path, qapp):
         """An exception before RUNNING must still route through error handling."""
