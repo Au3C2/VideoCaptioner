@@ -20,7 +20,6 @@ from videocaptioner.core.llm.check_llm import check_llm_connection
 from videocaptioner.core.llm.context import (
     clear_task_context,
     generate_task_id,
-    get_task_context,
     set_task_context,
     update_stage,
 )
@@ -45,7 +44,6 @@ _UNTRANSLATED_LOG_LOCK = threading.Lock()
 
 def _write_untranslated_manifest(task: SubtitleTask, asr_data: ASRData) -> None:
     """Persist segments that still lack a translation, in both sidecar and log."""
-    context = get_task_context()
     output_path = Path(task.output_path) if task.output_path else None
     stem = (
         Path(task.video_path).stem
@@ -53,6 +51,11 @@ def _write_untranslated_manifest(task: SubtitleTask, asr_data: ASRData) -> None:
         else (output_path.stem if output_path else "subtitle")
     )
     sidecar = output_path.parent / f"{stem}-untranslated.json" if output_path else None
+    file_name = (
+        Path(task.video_path).name
+        if task.video_path
+        else (Path(task.subtitle_path).name if task.subtitle_path else stem)
+    )
 
     failures = []
     for index, segment in enumerate(asr_data.segments, 1):
@@ -66,30 +69,39 @@ def _write_untranslated_manifest(task: SubtitleTask, asr_data: ASRData) -> None:
                 "original_text": segment.text,
             }
         )
-    if not failures:
-        if sidecar:
-            sidecar.unlink(missing_ok=True)
-        return
 
-    payload = {
-        "task_id": context.task_id if context else getattr(task, "task_id", ""),
-        "file_name": context.file_name if context else stem,
-        "total_segments": len(asr_data.segments),
-        "failed_count": len(failures),
-        "segments": failures,
-    }
-    if sidecar:
-        sidecar.parent.mkdir(parents=True, exist_ok=True)
-        sidecar.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-
-    record = {"time": datetime.datetime.now().isoformat(timespec="seconds"), **payload}
     with _UNTRANSLATED_LOG_LOCK:
+        if not failures:
+            if sidecar and sidecar.exists():
+                try:
+                    existing = json.loads(sidecar.read_text(encoding="utf-8"))
+                    if existing.get("task_id") == task.task_id:
+                        sidecar.unlink(missing_ok=True)
+                except (OSError, ValueError):
+                    pass
+            return
+
+        payload = {
+            "task_id": task.task_id,
+            "file_name": file_name,
+            "total_segments": len(asr_data.segments),
+            "failed_count": len(failures),
+            "segments": failures,
+        }
+        if sidecar:
+            sidecar.parent.mkdir(parents=True, exist_ok=True)
+            temp = sidecar.with_suffix(".json.tmp")
+            temp.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            os.replace(temp, sidecar)
+
+        record = {"time": datetime.datetime.now().isoformat(timespec="seconds"), **payload}
         log_path = LOG_PATH / "untranslated.jsonl"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
     logger.warning(
         "Untranslated segments recorded: %d/%d (sidecar=%s)",
         len(failures),
@@ -173,6 +185,8 @@ class SubtitleThread(QThread):
             stage="subtitle",
         )
 
+        asr_data: ASRData | None = None
+        translation_started = False
         try:
             logger.info(f"\n{self.task.subtitle_config.print_config()}")
 
@@ -183,7 +197,6 @@ class SubtitleThread(QThread):
             subtitle_config = self.task.subtitle_config
             assert subtitle_config is not None, self.tr("字幕配置为空")
 
-            asr_data = None
             if self.task.asr_data is not None:
                 # Copy before the in-place split/optimize stages so the
                 # transcription task keeps its original result intact.
@@ -266,6 +279,7 @@ class SubtitleThread(QThread):
                     subtitle_config, custom_prompt, self.callback
                 )
 
+                translation_started = True
                 asr_data = translator.translate_subtitle(asr_data)
 
                 # 移除末尾标点符号
@@ -320,6 +334,10 @@ class SubtitleThread(QThread):
 
         except Exception as e:
             logger.exception(f"字幕处理失败: {str(e)}")
+            if translation_started and asr_data is not None:
+                # A severe failure (e.g. >=50% untranslated) raises before the
+                # success path below; still persist the failure manifest.
+                _write_untranslated_manifest(self.task, asr_data)
             self.error.emit(str(e))
             self.progress.emit(100, self.tr("字幕处理失败"))
         finally:

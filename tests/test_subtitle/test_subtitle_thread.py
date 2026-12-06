@@ -21,7 +21,6 @@ from videocaptioner.core.entities import (
     TranslatorServiceEnum,
 )
 from videocaptioner.core.llm.check_llm import get_available_models
-from videocaptioner.core.llm.context import clear_task_context, set_task_context
 from videocaptioner.core.translate.types import TargetLanguage
 from videocaptioner.ui.thread import subtitle_thread
 from videocaptioner.ui.thread.subtitle_thread import SubtitleThread
@@ -117,6 +116,7 @@ class TestUntranslatedManifest:
         log_dir = tmp_path / "logs"
         monkeypatch.setattr(subtitle_thread, "LOG_PATH", log_dir)
         task = SubtitleTask(
+            task_id="abc12345",
             video_path=str(tmp_path / "a.mp4"),
             output_path=str(tmp_path / "out" / "a.ass"),
         )
@@ -126,11 +126,7 @@ class TestUntranslatedManifest:
                 ASRDataSeg("漏译", 1000, 2000, ""),
             ]
         )
-        set_task_context("abc12345", "a.mp4", "translate")
-        try:
-            subtitle_thread._write_untranslated_manifest(task, asr_data)
-        finally:
-            clear_task_context()
+        subtitle_thread._write_untranslated_manifest(task, asr_data)
 
         sidecar = tmp_path / "out" / "a-untranslated.json"
         payload = json.loads(sidecar.read_text(encoding="utf-8"))
@@ -147,6 +143,43 @@ class TestUntranslatedManifest:
         subtitle_thread._write_untranslated_manifest(task, asr_data)
         assert not sidecar.exists()
         assert len(log_path.read_text(encoding="utf-8").splitlines()) == 1
+
+    def test_manifest_is_written_when_translation_raises(
+        self, subtitle_file, output_dir, base_config, monkeypatch, tmp_path
+    ):
+        log_dir = tmp_path / "logs"
+        monkeypatch.setattr(subtitle_thread, "LOG_PATH", log_dir)
+
+        class RaisingTranslator:
+            def translate_subtitle(self, asr_data):
+                raise RuntimeError("severe translation failure")
+
+        monkeypatch.setattr(
+            subtitle_thread,
+            "create_translator_from_config",
+            lambda *args, **kwargs: RaisingTranslator(),
+        )
+
+        config = base_config
+        config.need_translate = True
+        config.translator_service = TranslatorServiceEnum.GOOGLE
+        config.target_language = TargetLanguage.SIMPLIFIED_CHINESE
+        output_path = str(Path(output_dir) / "severe_failure.srt")
+        task = SubtitleTask(
+            task_id="severe01",
+            subtitle_path=subtitle_file,
+            subtitle_config=config,
+            output_path=output_path,
+            need_next_task=False,
+        )
+        results = run_thread_with_timeout(SubtitleThread(task))
+
+        assert "error" in results
+        sidecar = Path(output_path).with_name("severe_failure-untranslated.json")
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        assert payload["failed_count"] == payload["total_segments"]
+        assert payload["task_id"] == "severe01"
+        assert (log_dir / "untranslated.jsonl").exists()
 
 
 @pytest.fixture

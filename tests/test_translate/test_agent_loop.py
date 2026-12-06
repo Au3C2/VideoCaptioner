@@ -148,6 +148,24 @@ class TestAgentLoop:
                 translator._agent_loop("sys", {"1": "x", "2": "y"})
         assert mocked.call_count == 1
 
+    def test_refusal_field_without_filter_reason_fails_immediately(self):
+        translator = _translator()
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content='{"1": "译"', refusal="blocked"),
+                    finish_reason="stop",
+                )
+            ]
+        )
+        with patch(
+            "videocaptioner.core.translate.llm_translator.call_llm",
+            return_value=response,
+        ) as mocked:
+            with pytest.raises(ContentFilteredError, match="blocked"):
+                translator._agent_loop("sys", {"1": "x", "2": "y"})
+        assert mocked.call_count == 1
+
 
 class TestErrorClassification:
     def test_rate_limit_not_retryable(self):

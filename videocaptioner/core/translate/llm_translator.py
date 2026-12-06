@@ -25,7 +25,8 @@ TRANSLATION_CACHE_VERSION = "v3"
 # valid JSON response. Strip that suffix before parsing.
 CONTENT_FILTER_REFUSAL = "Sorry, I can't respond to this question."
 _REFUSAL_SUFFIX_RE = re.compile(
-    r"(?:\r?\n)?[ \t]*" + re.escape(CONTENT_FILTER_REFUSAL) + r"[ \t]*(?:\r?\n)?\Z"
+    r"(?:\r?\n)?[ \t]*Sorry, I (?:can't|can\u2019t) respond to this question\."
+    r"[ \t]*(?:\r?\n)?\Z"
 )
 
 

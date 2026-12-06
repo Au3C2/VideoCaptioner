@@ -191,8 +191,26 @@ def _call_llm_api(
 
     # 记录响应内容
     log_llm_response(response)
+    _validate_response(response)
 
     return response
+
+
+def _validate_response(response: Any) -> None:
+    """Reject unusable responses before they enter the memoized cache."""
+    if not (response and getattr(response, "choices", None)):
+        raise ValueError("Invalid OpenAI API response: empty choices")
+
+    choice = response.choices[0]
+    finish_reason = getattr(choice, "finish_reason", None)
+    message = getattr(choice, "message", None)
+    refusal = getattr(message, "refusal", None) if message else None
+    if not message or not (
+        getattr(message, "content", None)
+        or refusal
+        or finish_reason in ("content_filter", "length")
+    ):
+        raise ValueError("Invalid OpenAI API response: empty choices or content")
 
 
 @memoize(get_llm_cache(), expire=3600, typed=True)
@@ -205,7 +223,7 @@ def _cached_call_llm(
     **kwargs: Any,
 ) -> Any:
     """Cached LLM call; options are part of the cache key."""
-    response = _call_llm_api(
+    return _call_llm_api(
         messages,
         model,
         temperature,
@@ -213,20 +231,6 @@ def _cached_call_llm(
         structured_output=structured_output,
         **kwargs,
     )
-
-    if not (response and getattr(response, "choices", None)):
-        raise ValueError("Invalid OpenAI API response: empty choices")
-
-    choice = response.choices[0]
-    finish_reason = getattr(choice, "finish_reason", None)
-    message = getattr(choice, "message", None)
-    if not message or not (
-        getattr(message, "content", None)
-        or finish_reason in ("content_filter", "length")
-    ):
-        raise ValueError("Invalid OpenAI API response: empty choices or content")
-
-    return response
 
 
 def call_llm(
