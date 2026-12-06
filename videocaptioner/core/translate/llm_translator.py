@@ -33,6 +33,8 @@ _REFUSAL_SUFFIX_RE = re.compile(
 class ContentFilteredError(RuntimeError):
     """Raised when the provider blocks or truncates a translation response."""
 
+    is_content_filter = True
+
 
 def _clean_response_content(content: str) -> str:
     """Remove a trailing provider refusal line before JSON parsing."""
@@ -156,9 +158,11 @@ class LLMTranslator(BaseTranslator):
             logger.error(f"OpenAI NotFound Error: {str(e)}")
             raise
         except Exception as e:
-            logger.error(f"LLM translation error: {e}")
+            if getattr(e, "is_content_filter", False):
+                logger.warning("LLM translation blocked: %s", e)
+            else:
+                logger.error("LLM translation error: %s", e)
             raise
-            return self._translate_chunk_single(subtitle_chunk)
 
     def _extract_glossary(
         self, translate_data_list: List[SubtitleProcessData]
@@ -282,6 +286,7 @@ class LLMTranslator(BaseTranslator):
             refusal = getattr(choice.message, "refusal", None)
             content = _clean_response_content(choice.message.content or "")
             filtered = finish_reason == "content_filter" or bool(refusal)
+            block_reason = "content_filter" if finish_reason == "content_filter" else "refusal"
 
             if finish_reason == "length":
                 # Truncated output cannot be fixed by re-prompting; let the
@@ -292,11 +297,16 @@ class LLMTranslator(BaseTranslator):
                 )
 
             try:
-                response_dict = json_repair.loads(content)
+                # Filtered responses often contain a partial JSON fragment;
+                # strict parsing avoids json_repair turning refusal text into
+                # a plausible translation value.
+                response_dict = (
+                    json.loads(content) if filtered else json_repair.loads(content)
+                )
             except Exception as exc:
                 if filtered:
                     raise ContentFilteredError(
-                        f"LLM response blocked (finish_reason=content_filter) for "
+                        f"LLM response blocked ({block_reason}) for "
                         f"{len(subtitle_dict)} items"
                     ) from exc
                 raise
@@ -310,7 +320,7 @@ class LLMTranslator(BaseTranslator):
                 # A filtered response will not improve on re-prompting; fall
                 # back to the caller's split/retry path immediately.
                 raise ContentFilteredError(
-                    f"LLM response blocked (finish_reason=content_filter) for "
+                    f"LLM response blocked ({block_reason}) for "
                     f"{len(subtitle_dict)} items: {error_message}"
                 )
             messages.append(

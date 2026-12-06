@@ -137,6 +137,17 @@ class TestAgentLoop:
         assert result == {"1": "译", "2": "文"}
         assert mocked.call_count == 1
 
+    def test_filtered_response_with_curly_apostrophe_is_recovered(self):
+        translator = _translator()
+        content = '{"1": "译", "2": "文"}\nSorry, I can\u2019t respond to this question.\n'
+        with patch(
+            "videocaptioner.core.translate.llm_translator.call_llm",
+            return_value=_response(content, finish_reason="content_filter"),
+        ) as mocked:
+            result = translator._agent_loop("sys", {"1": "x", "2": "y"})
+        assert result == {"1": "译", "2": "文"}
+        assert mocked.call_count == 1
+
     def test_filtered_response_with_truncated_json_fails_immediately(self):
         translator = _translator()
         content = f'{{"1": "译"\n{CONTENT_FILTER_REFUSAL}\n'

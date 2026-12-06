@@ -42,7 +42,7 @@ logger = setup_logger("subtitle_optimization_thread")
 _UNTRANSLATED_LOG_LOCK = threading.Lock()
 
 
-def _write_untranslated_manifest(task: SubtitleTask, asr_data: ASRData) -> None:
+def _write_untranslated_manifest_inner(task: SubtitleTask, asr_data: ASRData) -> None:
     """Persist segments that still lack a translation, in both sidecar and log."""
     output_path = Path(task.output_path) if task.output_path else None
     stem = (
@@ -91,10 +91,13 @@ def _write_untranslated_manifest(task: SubtitleTask, asr_data: ASRData) -> None:
         if sidecar:
             sidecar.parent.mkdir(parents=True, exist_ok=True)
             temp = sidecar.with_suffix(".json.tmp")
-            temp.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-            os.replace(temp, sidecar)
+            try:
+                temp.write_text(
+                    json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                os.replace(temp, sidecar)
+            finally:
+                temp.unlink(missing_ok=True)
 
         record = {"time": datetime.datetime.now().isoformat(timespec="seconds"), **payload}
         log_path = LOG_PATH / "untranslated.jsonl"
@@ -108,6 +111,14 @@ def _write_untranslated_manifest(task: SubtitleTask, asr_data: ASRData) -> None:
         len(asr_data.segments),
         sidecar or "n/a",
     )
+
+
+def _write_untranslated_manifest(task: SubtitleTask, asr_data: ASRData) -> None:
+    """Best-effort manifest write; must never alter the subtitle task result."""
+    try:
+        _write_untranslated_manifest_inner(task, asr_data)
+    except Exception as exc:
+        logger.warning("Failed to write untranslated manifest: %s", exc)
 
 
 def create_translator_from_config(
@@ -187,6 +198,7 @@ class SubtitleThread(QThread):
 
         asr_data: ASRData | None = None
         translation_started = False
+        manifest_written = False
         try:
             logger.info(f"\n{self.task.subtitle_config.print_config()}")
 
@@ -285,6 +297,7 @@ class SubtitleThread(QThread):
                 # 移除末尾标点符号
                 asr_data.remove_punctuation()
                 _write_untranslated_manifest(self.task, asr_data)
+                manifest_written = True
                 self.update_all.emit(asr_data.to_json())
 
                 # 保存翻译结果(单语、双语)
@@ -334,7 +347,7 @@ class SubtitleThread(QThread):
 
         except Exception as e:
             logger.exception(f"字幕处理失败: {str(e)}")
-            if translation_started and asr_data is not None:
+            if translation_started and not manifest_written and asr_data is not None:
                 # A severe failure (e.g. >=50% untranslated) raises before the
                 # success path below; still persist the failure manifest.
                 _write_untranslated_manifest(self.task, asr_data)

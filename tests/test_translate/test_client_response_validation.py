@@ -35,3 +35,17 @@ def test_refusal_without_content_is_allowed() -> None:
 def test_empty_content_with_stop_is_rejected() -> None:
     with pytest.raises(ValueError, match="empty choices or content"):
         _validate_response(_response(None, "stop"))
+
+
+def test_call_llm_api_validates_before_return(monkeypatch) -> None:
+    from videocaptioner.core.llm import client
+
+    response = _response("ok", "stop")
+    validated = []
+    monkeypatch.setattr(client, "_create_completion", lambda *a, **k: response)
+    monkeypatch.setattr(client, "log_llm_response", lambda r: None)
+    monkeypatch.setattr(client, "_validate_response", lambda r: validated.append(r))
+
+    client._call_llm_api([{"role": "user", "content": "x"}], "demo", 0)
+
+    assert validated == [response]
