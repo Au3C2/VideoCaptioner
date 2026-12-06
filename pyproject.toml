@@ -39,6 +39,9 @@ dependencies = [
     "psutil>=7.0.0",
     "edge-tts>=7.2.8",
     "faster-whisper>=1.1",
+    # PyInstaller's isolated import analysis crashes on Windows/Python 3.12
+    # with onnxruntime 1.32; faster-whisper's VAD needs onnxruntime at runtime.
+    "onnxruntime==1.24.3",
 ]
 
 [project.optional-dependencies]
