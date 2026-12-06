@@ -6,6 +6,7 @@ This module tests the subtitle processing thread which handles:
 - Subtitle translation (Google, Bing, LLM)
 """
 
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -13,13 +14,16 @@ from pathlib import Path
 import pytest
 from PyQt5.QtCore import QEventLoop, QTimer
 
+from videocaptioner.core.asr.asr_data import ASRData, ASRDataSeg
 from videocaptioner.core.entities import (
     SubtitleConfig,
     SubtitleTask,
     TranslatorServiceEnum,
 )
 from videocaptioner.core.llm.check_llm import get_available_models
+from videocaptioner.core.llm.context import clear_task_context, set_task_context
 from videocaptioner.core.translate.types import TargetLanguage
+from videocaptioner.ui.thread import subtitle_thread
 from videocaptioner.ui.thread.subtitle_thread import SubtitleThread
 
 # Load environment variables
@@ -106,6 +110,43 @@ def subtitle_file():
     )
     assert fixture_path.exists(), f"Fixture not found: {fixture_path}"
     return str(fixture_path)
+
+
+class TestUntranslatedManifest:
+    def test_writes_sidecar_and_log_then_clears_stale_sidecar(self, tmp_path, monkeypatch):
+        log_dir = tmp_path / "logs"
+        monkeypatch.setattr(subtitle_thread, "LOG_PATH", log_dir)
+        task = SubtitleTask(
+            video_path=str(tmp_path / "a.mp4"),
+            output_path=str(tmp_path / "out" / "a.ass"),
+        )
+        asr_data = ASRData(
+            [
+                ASRDataSeg("原文", 0, 1000, "译文"),
+                ASRDataSeg("漏译", 1000, 2000, ""),
+            ]
+        )
+        set_task_context("abc12345", "a.mp4", "translate")
+        try:
+            subtitle_thread._write_untranslated_manifest(task, asr_data)
+        finally:
+            clear_task_context()
+
+        sidecar = tmp_path / "out" / "a-untranslated.json"
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        assert payload["task_id"] == "abc12345"
+        assert payload["failed_count"] == 1
+        assert payload["segments"][0]["index"] == 2
+
+        log_path = log_dir / "untranslated.jsonl"
+        record = json.loads(log_path.read_text(encoding="utf-8").strip())
+        assert record["file_name"] == "a.mp4"
+        assert record["failed_count"] == 1
+
+        asr_data.segments[1].translated_text = "补译"
+        subtitle_thread._write_untranslated_manifest(task, asr_data)
+        assert not sidecar.exists()
+        assert len(log_path.read_text(encoding="utf-8").splitlines()) == 1
 
 
 @pytest.fixture

@@ -1,9 +1,13 @@
+import datetime
+import json
 import os
+import threading
 from pathlib import Path
 from typing import List
 
 from PyQt5.QtCore import QThread, pyqtSignal
 
+from videocaptioner.config import LOG_PATH
 from videocaptioner.core.asr.asr_data import ASRData
 from videocaptioner.core.entities import (
     SubtitleConfig,
@@ -16,6 +20,7 @@ from videocaptioner.core.llm.check_llm import check_llm_connection
 from videocaptioner.core.llm.context import (
     clear_task_context,
     generate_task_id,
+    get_task_context,
     set_task_context,
     update_stage,
 )
@@ -34,6 +39,63 @@ SERVICE_TO_TYPE = {
 }
 
 logger = setup_logger("subtitle_optimization_thread")
+
+_UNTRANSLATED_LOG_LOCK = threading.Lock()
+
+
+def _write_untranslated_manifest(task: SubtitleTask, asr_data: ASRData) -> None:
+    """Persist segments that still lack a translation, in both sidecar and log."""
+    context = get_task_context()
+    output_path = Path(task.output_path) if task.output_path else None
+    stem = (
+        Path(task.video_path).stem
+        if task.video_path
+        else (output_path.stem if output_path else "subtitle")
+    )
+    sidecar = output_path.parent / f"{stem}-untranslated.json" if output_path else None
+
+    failures = []
+    for index, segment in enumerate(asr_data.segments, 1):
+        if (segment.translated_text or "").strip():
+            continue
+        failures.append(
+            {
+                "index": index,
+                "start_time": segment.start_time,
+                "end_time": segment.end_time,
+                "original_text": segment.text,
+            }
+        )
+    if not failures:
+        if sidecar:
+            sidecar.unlink(missing_ok=True)
+        return
+
+    payload = {
+        "task_id": context.task_id if context else getattr(task, "task_id", ""),
+        "file_name": context.file_name if context else stem,
+        "total_segments": len(asr_data.segments),
+        "failed_count": len(failures),
+        "segments": failures,
+    }
+    if sidecar:
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        sidecar.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+    record = {"time": datetime.datetime.now().isoformat(timespec="seconds"), **payload}
+    with _UNTRANSLATED_LOG_LOCK:
+        log_path = LOG_PATH / "untranslated.jsonl"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    logger.warning(
+        "Untranslated segments recorded: %d/%d (sidecar=%s)",
+        len(failures),
+        len(asr_data.segments),
+        sidecar or "n/a",
+    )
 
 
 def create_translator_from_config(
@@ -208,6 +270,7 @@ class SubtitleThread(QThread):
 
                 # 移除末尾标点符号
                 asr_data.remove_punctuation()
+                _write_untranslated_manifest(self.task, asr_data)
                 self.update_all.emit(asr_data.to_json())
 
                 # 保存翻译结果(单语、双语)

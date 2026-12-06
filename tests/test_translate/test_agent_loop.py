@@ -7,7 +7,11 @@ import httpx
 import openai
 import pytest
 
-from videocaptioner.core.translate.llm_translator import LLMTranslator
+from videocaptioner.core.translate.llm_translator import (
+    CONTENT_FILTER_REFUSAL,
+    ContentFilteredError,
+    LLMTranslator,
+)
 from videocaptioner.core.translate.types import TargetLanguage
 
 
@@ -122,6 +126,28 @@ class TestAgentLoop:
                 translator._agent_loop("sys", {"1": "x", "2": "y"})
         assert mocked.call_count == translator.MAX_STEPS
 
+    def test_filtered_response_with_complete_json_is_recovered(self):
+        translator = _translator()
+        content = f'{{"1": "译", "2": "文"}}\n{CONTENT_FILTER_REFUSAL}\n'
+        with patch(
+            "videocaptioner.core.translate.llm_translator.call_llm",
+            return_value=_response(content, finish_reason="content_filter"),
+        ) as mocked:
+            result = translator._agent_loop("sys", {"1": "x", "2": "y"})
+        assert result == {"1": "译", "2": "文"}
+        assert mocked.call_count == 1
+
+    def test_filtered_response_with_truncated_json_fails_immediately(self):
+        translator = _translator()
+        content = f'{{"1": "译"\n{CONTENT_FILTER_REFUSAL}\n'
+        with patch(
+            "videocaptioner.core.translate.llm_translator.call_llm",
+            return_value=_response(content, finish_reason="content_filter"),
+        ) as mocked:
+            with pytest.raises(ContentFilteredError, match="blocked"):
+                translator._agent_loop("sys", {"1": "x", "2": "y"})
+        assert mocked.call_count == 1
+
 
 class TestErrorClassification:
     def test_rate_limit_not_retryable(self):
@@ -135,4 +161,11 @@ class TestErrorClassification:
         translator = _translator()
         assert (
             translator._is_retryable_chunk_error(RuntimeError("truncated")) is True
+        )
+
+    def test_content_filtered_error_is_retryable(self):
+        translator = _translator()
+        assert (
+            translator._is_retryable_chunk_error(ContentFilteredError("blocked"))
+            is True
         )

@@ -214,13 +214,15 @@ def _cached_call_llm(
         **kwargs,
     )
 
-    if not (
-        response
-        and hasattr(response, "choices")
-        and response.choices
-        and len(response.choices) > 0
-        and hasattr(response.choices[0], "message")
-        and response.choices[0].message.content
+    if not (response and getattr(response, "choices", None)):
+        raise ValueError("Invalid OpenAI API response: empty choices")
+
+    choice = response.choices[0]
+    finish_reason = getattr(choice, "finish_reason", None)
+    message = getattr(choice, "message", None)
+    if not message or not (
+        getattr(message, "content", None)
+        or finish_reason in ("content_filter", "length")
     ):
         raise ValueError("Invalid OpenAI API response: empty choices or content")
 

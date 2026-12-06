@@ -21,6 +21,23 @@ MAX_INJECTED_TERMS = 100
 # (e.g. partial translations previously cached with source-text fallback).
 TRANSLATION_CACHE_VERSION = "v3"
 
+# Some gateways append a plain-text refusal as the final line of an otherwise
+# valid JSON response. Strip that suffix before parsing.
+CONTENT_FILTER_REFUSAL = "Sorry, I can't respond to this question."
+_REFUSAL_SUFFIX_RE = re.compile(
+    r"(?:\r?\n)?[ \t]*" + re.escape(CONTENT_FILTER_REFUSAL) + r"[ \t]*(?:\r?\n)?\Z"
+)
+
+
+class ContentFilteredError(RuntimeError):
+    """Raised when the provider blocks or truncates a translation response."""
+
+
+def _clean_response_content(content: str) -> str:
+    """Remove a trailing provider refusal line before JSON parsing."""
+    cleaned = content.strip()
+    return _REFUSAL_SUFFIX_RE.sub("", cleaned).strip()
+
 
 def _clean_term(value: str) -> str:
     """Flatten glossary terms so each entry stays on a single line."""
@@ -261,8 +278,10 @@ class LLMTranslator(BaseTranslator):
             response = call_llm(messages=messages, model=self.model)
             choice = response.choices[0]
             finish_reason = getattr(choice, "finish_reason", None)
-            content = (choice.message.content or "").strip()
-            response_dict = json_repair.loads(content)
+            refusal = getattr(choice.message, "refusal", None)
+            content = _clean_response_content(choice.message.content or "")
+            filtered = finish_reason == "content_filter" or bool(refusal)
+
             if finish_reason == "length":
                 # Truncated output cannot be fixed by re-prompting; let the
                 # caller split the batch into smaller pieces.
@@ -270,11 +289,29 @@ class LLMTranslator(BaseTranslator):
                     f"LLM response truncated (finish_reason=length) for "
                     f"{len(subtitle_dict)} items"
                 )
+
+            try:
+                response_dict = json_repair.loads(content)
+            except Exception as exc:
+                if filtered:
+                    raise ContentFilteredError(
+                        f"LLM response blocked (finish_reason=content_filter) for "
+                        f"{len(subtitle_dict)} items"
+                    ) from exc
+                raise
+
             is_valid, error_message = self._validate_llm_response(
                 response_dict, subtitle_dict
             )
             if is_valid:
                 return response_dict
+            if filtered:
+                # A filtered response will not improve on re-prompting; fall
+                # back to the caller's split/retry path immediately.
+                raise ContentFilteredError(
+                    f"LLM response blocked (finish_reason=content_filter) for "
+                    f"{len(subtitle_dict)} items: {error_message}"
+                )
             messages.append(
                 {
                     "role": "assistant",
