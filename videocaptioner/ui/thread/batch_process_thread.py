@@ -98,6 +98,8 @@ class BatchProcessThread(QThread):
             self.max_concurrent_tasks,
         )
         try:
+            # Read the setting per task so a toggle during a batch takes effect
+            # immediately, including for retries that are queued again.
             if cfg.skip_completed.value and self._is_completed(batch_task):
                 logger.info("Skipping completed task: %s", batch_task.file_path)
                 batch_task.status = BatchTaskStatus.COMPLETED
