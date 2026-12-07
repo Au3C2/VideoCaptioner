@@ -14,6 +14,7 @@ def test_select_latest_tag() -> None:
 
 def test_select_latest_tag_ignores_invalid_entries() -> None:
     assert _select_latest_tag(["nightly", "v1.4.3", "1.4.6"]) == "v1.4.3"
+    assert _select_latest_tag(["v1.5.0-beta", "v1.4.4"]) == "v1.4.4"
 
 
 def test_parse_atom_entry() -> None:

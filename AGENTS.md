@@ -5,8 +5,8 @@
 ## 1. 分支模型
 
 - `master` 是唯一的长期分支，必须**随时保持可发布状态**。CI 守卫在每次 push 时运行
-  （`.github/workflows/ci.yml` 运行 `pytest tests/test_cli tests/test_dubbing`；
-  `publish-pypi.yml` 运行 `pytest tests/test_cli/`）。
+  （`.github/workflows/ci.yml` 运行 `pytest tests/test_cli tests/test_dubbing`）。
+  本分叉不发布 PyPI 包，`publish-pypi.yml` 已移除。
 - **琐碎改动**（文档、单文件修复）：直接提交到 `master` 并 push。
 - **大型或有风险的工作**（多文件、影响生产代码、改动公共接口）：从 `master` 切出
   短生命周期分支 `feature/<topic>`，通过 PR 合回 `master`，合并后**立即删除分支**。

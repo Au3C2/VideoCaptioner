@@ -67,21 +67,25 @@ videocaptioner config set llm.model gpt-4o-mini
 
 ## GUI 桌面版
 
+从本分叉的 [Releases](https://github.com/Au3C2/VideoCaptioner/releases) 下载 Windows 安装包或 macOS DMG。
+
+源码运行：
+
 ```bash
-pip install videocaptioner
-videocaptioner-gui                  # 显式打开桌面版
-videocaptioner gui                  # 等价命令
-videocaptioner                      # 无参数时也会打开桌面版
+uv sync --group dev
+uv run videocaptioner-gui           # 显式打开桌面版
+uv run videocaptioner gui           # 等价命令
+uv run videocaptioner               # 无参数时也会打开桌面版
 ```
 
 <details>
-<summary>其他安装方式：Windows 安装包 / macOS 一键脚本</summary>
+<summary>其他安装方式</summary>
 
-**Windows**：从 [Release](https://github.com/WEIFENG2333/VideoCaptioner/releases) 下载安装包
+**Windows**：从 [Releases](https://github.com/Au3C2/VideoCaptioner/releases) 下载安装包
 
 **macOS**：
 ```bash
-curl -fsSL https://raw.githubusercontent.com/WEIFENG2333/VideoCaptioner/master/scripts/run.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Au3C2/VideoCaptioner/master/scripts/run.sh | bash
 ```
 
 </details>

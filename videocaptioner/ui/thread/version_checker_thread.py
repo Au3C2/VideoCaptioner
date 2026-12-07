@@ -29,10 +29,14 @@ def _version_number(tag: str) -> QVersionNumber:
 
 
 def _select_latest_tag(tags: list[str]) -> str:
-    """Return the highest semver tag, e.g. ``v1.4.4``."""
+    """Return the highest stable semver tag, e.g. ``v1.4.4``."""
     candidates = []
     for name in tags:
         if not name.startswith("v"):
+            continue
+        base = name.lstrip("v").split("+", 1)[0]
+        if "-" in base:
+            # Skip pre-release tags such as v1.5.0-beta.
             continue
         version = _version_number(name)
         if not version.isNull():
@@ -103,7 +107,11 @@ class VersionChecker(QObject):
             except (requests.RequestException, ET.ParseError):
                 tags = []
 
-            latest_tag = _select_latest_tag(tags or list(releases))
+            # Prefer published releases; tags without a release may still be
+            # drafts and are not a valid update target for end users.
+            latest_tag = _select_latest_tag(list(releases))
+            if not latest_tag:
+                latest_tag = _select_latest_tag(tags)
             if not latest_tag:
                 return {}
 
@@ -196,7 +204,10 @@ class VersionChecker(QObject):
 
     def check_new_version_announcement(self) -> None:
         """Check new version announcement"""
-        if self.latest_version != self.current_version or not self.update_info:
+        if (
+            self.latest_version.lstrip("v") != self.current_version.lstrip("v")
+            or not self.update_info
+        ):
             return
 
         version_key = f"version/shown_{self.latest_version}"
