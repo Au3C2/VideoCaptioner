@@ -17,10 +17,9 @@ from qfluentwidgets import (
     SplashScreen,
 )
 
-from videocaptioner.config import ASSETS_PATH, GITHUB_REPO_URL
+from videocaptioner.config import ASSETS_PATH, GITHUB_REPO_URL, UPSTREAM_REPO_URL
 from videocaptioner.core.constant import INFOBAR_DURATION_FOREVER
 from videocaptioner.ui.common.config import cfg
-from videocaptioner.ui.components.DonateDialog import DonateDialog
 from videocaptioner.ui.thread.version_checker_thread import VersionChecker
 from videocaptioner.ui.view.batch_process_interface import BatchProcessInterface
 from videocaptioner.ui.view.home_interface import HomeInterface
@@ -208,18 +207,17 @@ class MainWindow(FluentWindow):
         w = MessageBox(
             self.tr("GitHub信息"),
             self.tr(
-                "VideoCaptioner 由本人在课余时间独立开发完成，目前托管在GitHub上，欢迎Star和Fork。项目诚然还有很多地方需要完善，遇到软件的问题或者BUG欢迎提交Issue。\n\n https://github.com/WEIFENG2333/VideoCaptioner"
+                "VideoCaptioner 由 WEIFENG2333 开发，本仓库是 Au3C2 维护的分叉版本。"
+                "欢迎反馈问题或提交改进。\n\n"
+                f"上游：{UPSTREAM_REPO_URL}\n"
+                f"分叉：{GITHUB_REPO_URL}"
             ),
             self,
         )
-        w.yesButton.setText(self.tr("打开 GitHub"))
-        w.cancelButton.setText(self.tr("支持作者"))
+        w.yesButton.setText(self.tr("打开分叉 GitHub"))
+        w.cancelButton.setText(self.tr("关闭"))
         if w.exec():
             QDesktopServices.openUrl(QUrl(GITHUB_REPO_URL))
-        else:
-            # 点击"支持作者"按钮时打开捐赠对话框
-            donate_dialog = DonateDialog(self)
-            donate_dialog.exec_()
 
     def onNewVersion(self, version, update_required, update_info, download_url):
         """新版本提示"""

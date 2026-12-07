@@ -4,7 +4,7 @@ dynamic = ["version"]
 description = "AI-powered video captioning tool — ASR, subtitle optimization, translation, and synthesis"
 readme = "README.md"
 license = { text = "GPL-3.0" }
-authors = [{ name = "Weifeng" }]
+authors = [{ name = "WEIFENG2333" }, { name = "Au3C2" }]
 requires-python = ">=3.10,<3.13"
 keywords = ["video", "caption", "subtitle", "asr", "llm", "translation", "cli"]
 classifiers = [
@@ -49,9 +49,10 @@ dependencies = [
 gui = []
 
 [project.urls]
-Homepage = "https://github.com/WEIFENG2333/VideoCaptioner"
-Repository = "https://github.com/WEIFENG2333/VideoCaptioner"
-Issues = "https://github.com/WEIFENG2333/VideoCaptioner/issues"
+Homepage = "https://github.com/Au3C2/VideoCaptioner"
+Repository = "https://github.com/Au3C2/VideoCaptioner"
+Issues = "https://github.com/Au3C2/VideoCaptioner/issues"
+Upstream = "https://github.com/WEIFENG2333/VideoCaptioner"
 
 [project.scripts]
 videocaptioner = "videocaptioner.cli.main:main"

@@ -1,5 +1,8 @@
 # coding: utf-8
 import hashlib
+import html
+import re
+import xml.etree.ElementTree as ET
 from datetime import datetime
 
 import requests
@@ -10,6 +13,56 @@ from videocaptioner.core.utils.cache import get_version_state_cache
 from videocaptioner.core.utils.logger import setup_logger
 
 logger = setup_logger("version_checker")
+
+RELEASES_FEED = "https://github.com/Au3C2/VideoCaptioner/releases.atom"
+TAGS_FEED = "https://github.com/Au3C2/VideoCaptioner/tags.atom"
+ATOM_NS = {"a": "http://www.w3.org/2005/Atom"}
+USER_AGENT = "VideoCaptioner-fork"
+
+
+def _version_number(tag: str) -> QVersionNumber:
+    """Parse a release tag, ignoring local/pre-release suffixes."""
+    base = tag.lstrip("v").split("+", 1)[0].split("-", 1)[0]
+    parsed = QVersionNumber.fromString(base)
+    # PyQt5 returns (QVersionNumber, suffix) for this API.
+    return parsed[0] if isinstance(parsed, tuple) else parsed
+
+
+def _select_latest_tag(tags: list[str]) -> str:
+    """Return the highest semver tag, e.g. ``v1.4.4``."""
+    candidates = []
+    for name in tags:
+        if not name.startswith("v"):
+            continue
+        version = _version_number(name)
+        if not version.isNull():
+            candidates.append((version, name))
+    if not candidates:
+        return ""
+    return max(candidates, key=lambda item: item[0])[1]
+
+
+def _html_to_text(content: str) -> str:
+    """Strip release-note HTML so it can be shown in a message box."""
+    text = re.sub(r"<[^>]+>", "", content or "")
+    text = html.unescape(text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _parse_atom(content: bytes) -> list[dict]:
+    """Return Atom entries as title/link/content dictionaries."""
+    root = ET.fromstring(content)
+    entries = []
+    for entry in root.findall("a:entry", ATOM_NS):
+        link_element = entry.find("a:link", ATOM_NS)
+        entries.append(
+            {
+                "title": entry.findtext("a:title", default="", namespaces=ATOM_NS),
+                "link": link_element.get("href", "") if link_element is not None else "",
+                "content": entry.findtext("a:content", default="", namespaces=ATOM_NS),
+            }
+        )
+    return entries
 
 
 class VersionChecker(QObject):
@@ -31,37 +84,49 @@ class VersionChecker(QObject):
         self.cache = get_version_state_cache()
 
     def get_latest_version_info(self) -> dict:
-        """Get latest version information"""
-        url = "https://vc.bkfeng.top/api/version"
-        headers = {"app_version": VERSION}
-
+        """Fetch the newest tag and release notes from this fork's Atom feeds."""
         try:
-            response = requests.get(url, timeout=10, headers=headers)
-            response.raise_for_status()
-            data = response.json()
-            # data = {
-            #     "latest_version": "v1.4.0",
-            #     "update_required": True,
-            #     "update_info": "更新内容",
-            #     "download_url": "https://github.com/WEIFENG2333/VideoCaptioner/releases/latest",
-            #     "announcement": {
-            #         "enabled": True,
-            #         "content": "公告内容211",
-            #         "start_date": "2025-01-01",
-            #         "end_date": "2025-12-30",
-            #     },
-            # }
+            release_response = requests.get(
+                RELEASES_FEED, headers={"User-Agent": USER_AGENT}, timeout=10
+            )
+            release_response.raise_for_status()
+            release_entries = _parse_atom(release_response.content)
+            releases = {entry["title"]: entry for entry in release_entries}
 
-            self.latest_version = data.get("latest_version", self.current_version)
-            self.update_required = data.get("update_required", False)
-            self.update_info = data.get("update_info", "")
-            self.download_url = data.get("download_url", "")
-            self.announcement = data.get("announcement", {})
+            tags: list[str] = []
+            try:
+                tag_response = requests.get(
+                    TAGS_FEED, headers={"User-Agent": USER_AGENT}, timeout=10
+                )
+                tag_response.raise_for_status()
+                tags = [entry["title"] for entry in _parse_atom(tag_response.content)]
+            except (requests.RequestException, ET.ParseError):
+                tags = []
+
+            latest_tag = _select_latest_tag(tags or list(releases))
+            if not latest_tag:
+                return {}
+
+            release = releases.get(latest_tag, {})
+            self.latest_version = latest_tag
+            self.update_required = False
+            self.update_info = _html_to_text(release.get("content", ""))
+            self.download_url = release.get(
+                "link",
+                f"https://github.com/Au3C2/VideoCaptioner/releases/tag/{latest_tag}",
+            )
+            self.announcement = {}
 
             logger.info("Successfully fetched version info: %s", self.latest_version)
-            return data
+            return {
+                "latest_version": self.latest_version,
+                "update_required": self.update_required,
+                "update_info": self.update_info,
+                "download_url": self.download_url,
+                "announcement": self.announcement,
+            }
 
-        except requests.RequestException:
+        except (requests.RequestException, ET.ParseError, ValueError, TypeError):
             return {}
 
     def has_new_version(self) -> bool:
@@ -131,7 +196,7 @@ class VersionChecker(QObject):
 
     def check_new_version_announcement(self) -> None:
         """Check new version announcement"""
-        if self.latest_version != self.current_version:
+        if self.latest_version != self.current_version or not self.update_info:
             return
 
         version_key = f"version/shown_{self.latest_version}"
