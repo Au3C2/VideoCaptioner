@@ -24,7 +24,13 @@ from qfluentwidgets import (
     ToolButton,
 )
 
-from videocaptioner.config import APPDATA_PATH, ASSETS_PATH, VERSION
+from videocaptioner.config import (
+    APPDATA_PATH,
+    ASSETS_PATH,
+    FORK_AUTHOR,
+    UPSTREAM_AUTHOR,
+    VERSION,
+)
 from videocaptioner.core.constant import (
     INFOBAR_DURATION_ERROR,
     INFOBAR_DURATION_INFO,
@@ -175,8 +181,8 @@ class TaskCreationInterface(QWidget):
 
         # 添加版权信息标签
         self.info_label = BodyLabel(
-            self.tr("VideoCaptioner {} · Based on WEIFENG2333/VideoCaptioner").format(
-                VERSION
+            self.tr("VideoCaptioner {} · {} fork · Based on {}/VideoCaptioner").format(
+                VERSION, FORK_AUTHOR, UPSTREAM_AUTHOR
             ),
             self,
         )
