@@ -106,7 +106,6 @@ LLM 仅用于字幕优化和大模型翻译，免费功能（必剪识别、必�
 
 | 服务商 | 官网 |
 |--------|------|
-| **VideoCaptioner 中转站** | [api.videocaptioner.cn](https://api.videocaptioner.cn) — 高并发，性价比高，支持 GPT/Claude/Gemini 等 |
 | SiliconCloud | [cloud.siliconflow.cn](https://cloud.siliconflow.cn/i/HF95kaoz) |
 | DeepSeek | [platform.deepseek.com](https://platform.deepseek.com) |
 
