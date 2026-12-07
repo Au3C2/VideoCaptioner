@@ -21,7 +21,15 @@ from qfluentwidgets import (
 )
 from qfluentwidgets import FluentIcon as FIF
 
-from videocaptioner.config import AUTHOR, FEEDBACK_URL, HELP_URL, RELEASE_URL, VERSION, YEAR
+from videocaptioner.config import (
+    FEEDBACK_URL,
+    FORK_AUTHOR,
+    HELP_URL,
+    RELEASE_URL,
+    UPSTREAM_AUTHOR,
+    VERSION,
+    YEAR,
+)
 from videocaptioner.core.constant import (
     INFOBAR_DURATION_ERROR,
     INFOBAR_DURATION_SUCCESS,
@@ -240,12 +248,8 @@ class SettingInterface(ScrollArea):
             self.tr("检查更新"),
             FIF.INFO,
             self.tr("关于"),
-            "© "
-            + self.tr("版权所有")
-            + f" {YEAR}, {AUTHOR}. "
-            + self.tr("版本")
-            + " "
-            + VERSION,
+            f"© {YEAR} {FORK_AUTHOR} (fork) · Based on VideoCaptioner by "
+            f"{UPSTREAM_AUTHOR} · {VERSION}",
             self.aboutGroup,
         )
 

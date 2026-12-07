@@ -60,10 +60,8 @@ GitHub Release for manual review; publish the draft after checking it.
 Note: the version comes from the tag via hatch-vcs — building without any
 tag yields `0.0.0.devNNN` artifact names.
 
-The PyPI workflow (`.github/workflows/publish-pypi.yml`) builds the wheel and
-sdist as workflow artifacts but does **not** publish to PyPI: this fork cannot
-pass PyPI Trusted Publishing (the OIDC publisher is bound to the upstream
-`WEIFENG2333/VideoCaptioner` repository).
+PyPI publishing is **not maintained** for this fork and the workflow has been
+removed. Builds are distributed through GitHub Releases only.
 
 ## Installer notes
 

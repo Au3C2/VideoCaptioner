@@ -2,17 +2,21 @@
   <img src="./docs/images/logo.png" alt="VideoCaptioner Logo" width="100">
   <h1>VideoCaptioner</h1>
   <p>基于大语言模型的视频字幕处理工具 — 语音识别、字幕优化、翻译、视频合成一站式处理</p>
+  <p>本仓库为 Au3C2 维护的分叉版本，基于 WEIFENG2333/VideoCaptioner。</p>
 
-  [在线文档](https://weifeng2333.github.io/VideoCaptioner/) · [CLI 使用](#cli-命令行) · [GUI 桌面版](#gui-桌面版) · [Claude Code Skill](#claude-code-skill)
+  [上游文档](https://weifeng2333.github.io/VideoCaptioner/) · [CLI 使用](#cli-命令行) · [GUI 桌面版](#gui-桌面版) · [Claude Code Skill](#claude-code-skill)
 </div>
 
 ## 安装
 
-```bash
-pip install videocaptioner          # 安装 CLI + GUI 桌面版
-```
+本分叉不发布 PyPI 包；`pip install videocaptioner` 安装的是上游项目。请从 [Releases](https://github.com/Au3C2/VideoCaptioner/releases) 下载安装包，或从源码安装：
 
-免费功能（必剪语音识别、必应/谷歌翻译）**无需任何配置，安装即用**。
+```bash
+git clone https://github.com/Au3C2/VideoCaptioner.git
+cd VideoCaptioner
+uv sync --group dev
+uv run videocaptioner
+```
 
 ## CLI 命令行
 
@@ -63,21 +67,25 @@ videocaptioner config set llm.model gpt-4o-mini
 
 ## GUI 桌面版
 
+从本分叉的 [Releases](https://github.com/Au3C2/VideoCaptioner/releases) 下载 Windows 安装包或 macOS DMG。
+
+源码运行：
+
 ```bash
-pip install videocaptioner
-videocaptioner-gui                  # 显式打开桌面版
-videocaptioner gui                  # 等价命令
-videocaptioner                      # 无参数时也会打开桌面版
+uv sync --group dev
+uv run videocaptioner-gui           # 显式打开桌面版
+uv run videocaptioner gui           # 等价命令
+uv run videocaptioner               # 无参数时也会打开桌面版
 ```
 
 <details>
-<summary>其他安装方式：Windows 安装包 / macOS 一键脚本</summary>
+<summary>其他安装方式</summary>
 
-**Windows**：从 [Release](https://github.com/WEIFENG2333/VideoCaptioner/releases) 下载安装包
+**Windows**：从 [Releases](https://github.com/Au3C2/VideoCaptioner/releases) 下载安装包
 
 **macOS**：
 ```bash
-curl -fsSL https://raw.githubusercontent.com/WEIFENG2333/VideoCaptioner/master/scripts/run.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Au3C2/VideoCaptioner/master/scripts/run.sh | bash
 ```
 
 </details>
@@ -131,7 +139,7 @@ cp skills/SKILL.md ~/.claude/skills/videocaptioner/SKILL.md
 ## 开发
 
 ```bash
-git clone https://github.com/WEIFENG2333/VideoCaptioner.git
+git clone https://github.com/Au3C2/VideoCaptioner.git
 cd VideoCaptioner
 uv sync && uv run videocaptioner     # 运行 GUI
 uv run videocaptioner --help          # 运行 CLI
@@ -142,5 +150,3 @@ uv run pytest tests/test_cli/ -q      # 运行测试
 ## 许可证
 
 [GPL-3.0](LICENSE)
-
-[![Star History Chart](https://api.star-history.com/svg?repos=WEIFENG2333/VideoCaptioner&type=Date)](https://star-history.com/#WEIFENG2333/VideoCaptioner&Date)

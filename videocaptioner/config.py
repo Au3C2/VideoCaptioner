@@ -12,12 +12,16 @@ except Exception:
     VERSION = "0.0.0-dev"
 YEAR = 2026
 APP_NAME = "VideoCaptioner"
-AUTHOR = "Weifeng"
+FORK_AUTHOR = "Au3C2"
+UPSTREAM_AUTHOR = "WEIFENG2333"
+AUTHOR = FORK_AUTHOR
 
-HELP_URL = "https://github.com/WEIFENG2333/VideoCaptioner"
-GITHUB_REPO_URL = "https://github.com/WEIFENG2333/VideoCaptioner"
-RELEASE_URL = "https://github.com/WEIFENG2333/VideoCaptioner/releases/latest"
-FEEDBACK_URL = "https://github.com/WEIFENG2333/VideoCaptioner/issues"
+UPSTREAM_REPO_URL = "https://github.com/WEIFENG2333/VideoCaptioner"
+FORK_REPO_URL = "https://github.com/Au3C2/VideoCaptioner"
+HELP_URL = FORK_REPO_URL
+GITHUB_REPO_URL = FORK_REPO_URL
+RELEASE_URL = f"{FORK_REPO_URL}/releases"
+FEEDBACK_URL = f"{FORK_REPO_URL}/issues"
 
 # Detect whether running from source tree or pip-installed
 _PACKAGE_DIR = Path(__file__).parent

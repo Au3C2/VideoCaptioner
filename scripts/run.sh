@@ -1,11 +1,11 @@
 #!/bin/bash
 # VideoCaptioner Installer & Launcher for macOS/Linux
-# Usage: curl -fsSL https://raw.githubusercontent.com/WEIFENG2333/VideoCaptioner/main/scripts/run.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/Au3C2/VideoCaptioner/master/scripts/run.sh | bash
 
 set -e
 
 # Configuration
-REPO_URL="https://github.com/WEIFENG2333/VideoCaptioner.git"
+REPO_URL="https://github.com/Au3C2/VideoCaptioner.git"
 INSTALL_DIR="${VIDEOCAPTIONER_HOME:-$HOME/VideoCaptioner}"
 
 # Colors for output
