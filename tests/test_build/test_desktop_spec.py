@@ -1,6 +1,8 @@
 """Regression tests for the desktop bundle dependency pin."""
 
 import ast
+import subprocess
+import sys
 from pathlib import Path
 
 import tomllib
@@ -8,6 +10,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_PATH = ROOT / "VideoCaptioner.spec"
 PYPROJECT_PATH = ROOT / "pyproject.toml"
+AV_STUB_PATH = ROOT / "packaging" / "pyinstaller_hooks" / "av_stub.py"
 
 
 def _list_assignment(tree: ast.Module, name: str) -> list[object]:
@@ -38,3 +41,59 @@ def test_modelscope_download_support_stays_hidden() -> None:
     """The ModelScope download thread still needs its library bundled."""
     tree = ast.parse(SPEC_PATH.read_text(encoding="utf-8"))
     assert "modelscope" in _list_assignment(tree, "hiddenimports")
+
+
+def test_pyav_is_excluded_with_runtime_stub() -> None:
+    """ASR decodes through ffmpeg; shipping PyAV duplicates the FFmpeg stack."""
+    tree = ast.parse(SPEC_PATH.read_text(encoding="utf-8"))
+    excludes = _list_assignment(tree, "excludes")
+    assert "av" in excludes
+    assert AV_STUB_PATH.is_file()
+    spec_text = SPEC_PATH.read_text(encoding="utf-8")
+    assert "av_stub.py" in spec_text
+    assert "runtime_hooks=runtime_hooks" in spec_text
+
+
+def test_optional_and_unused_packages_are_excluded() -> None:
+    tree = ast.parse(SPEC_PATH.read_text(encoding="utf-8"))
+    excludes = _list_assignment(tree, "excludes")
+    assert "Pythonwin" in excludes
+    assert "pythonwin" in excludes
+    assert "hf_xet" in excludes
+
+
+def test_modelscope_model_zoo_is_excluded_from_bundle() -> None:
+    """Only modelscope.hub download support is needed; the zoo is reachable
+    solely through a TYPE_CHECKING block that PyInstaller misreads."""
+    tree = ast.parse(SPEC_PATH.read_text(encoding="utf-8"))
+    excludes = _list_assignment(tree, "excludes")
+    for package in [
+        "modelscope.models",
+        "modelscope.pipelines",
+        "modelscope.preprocessors",
+        "modelscope.trainers",
+        "modelscope.metrics",
+        "modelscope.exporters",
+        "modelscope.msdatasets",
+    ]:
+        assert package in excludes
+
+
+def test_av_stub_supports_faster_whisper_import() -> None:
+    """The stub must provide every PyAV attribute imported by faster_whisper."""
+    script = (
+        "import runpy, sys\n"
+        f"runpy.run_path({str(AV_STUB_PATH)!r})\n"
+        "import faster_whisper.audio\n"
+        "assert 'av' in sys.modules\n"
+        "print('ok')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"

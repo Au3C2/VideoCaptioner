@@ -1,14 +1,20 @@
 """Tests for the Python-backed Faster-Whisper ASR implementation."""
 
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from diskcache import Cache
 from pydub import AudioSegment
 
-from videocaptioner.core.asr.faster_whisper import FasterWhisperASR, _format_timestamp
+from videocaptioner.core.asr.faster_whisper import (
+    FasterWhisperASR,
+    _decode_audio_to_float32,
+    _format_timestamp,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +54,26 @@ class TestFormatTimestamp:
         assert _format_timestamp(59.9999) == "00:01:00,000"
 
 
+class TestDecodeAudio:
+    @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not available")
+    def test_resamples_to_16k_mono_float32(self, tmp_path):
+        audio = tmp_path / "a.wav"
+        AudioSegment.silent(duration=500, frame_rate=44100).export(
+            audio, format="wav"
+        )
+
+        samples = _decode_audio_to_float32(audio)
+
+        assert samples.dtype == np.float32
+        assert samples.ndim == 1
+        assert abs(len(samples) / 16000 - 0.5) < 0.05
+
+    @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not available")
+    def test_missing_file_raises(self, tmp_path):
+        with pytest.raises(RuntimeError, match="ffmpeg failed to decode audio"):
+            _decode_audio_to_float32(tmp_path / "missing.wav")
+
+
 class TestModelPathResolution:
     def test_uses_downloaded_model_dir(self, tmp_path, monkeypatch):
         monkeypatch.setattr(
@@ -85,7 +111,10 @@ class TestRunWithMockModel:
         _silence_wav(fake_audio)
 
         class FakeModel:
-            def transcribe(self, audio_path, **kwargs):
+            def transcribe(self, audio, **kwargs):
+                assert isinstance(audio, np.ndarray)
+                assert audio.dtype == np.float32
+                assert audio.ndim == 1
                 segments = [
                     SimpleNamespace(start=0.0, end=1.5, text=" hello "),
                     SimpleNamespace(start=1.5, end=3.0, text="world"),
