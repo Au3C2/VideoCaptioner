@@ -8,6 +8,7 @@ module-level import. Any unexpected call into PyAV fails with an explicit
 RuntimeError instead of an obscure ImportError.
 """
 
+import importlib
 import sys
 import types
 
@@ -15,6 +16,11 @@ import types
 def _install_av_stub() -> None:
     if "av" in sys.modules:
         return
+    try:
+        importlib.import_module("av")
+        return
+    except ModuleNotFoundError:
+        pass
 
     av = types.ModuleType("av")
     av.__path__ = []  # type: ignore[attr-defined]

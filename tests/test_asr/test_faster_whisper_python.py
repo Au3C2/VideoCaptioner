@@ -66,12 +66,24 @@ class TestDecodeAudio:
 
         assert samples.dtype == np.float32
         assert samples.ndim == 1
+        assert samples.flags.writeable
         assert abs(len(samples) / 16000 - 0.5) < 0.05
 
     @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not available")
     def test_missing_file_raises(self, tmp_path):
         with pytest.raises(RuntimeError, match="ffmpeg failed to decode audio"):
             _decode_audio_to_float32(tmp_path / "missing.wav")
+
+    def test_missing_ffmpeg_raises(self, tmp_path, monkeypatch):
+        def _raise(*args, **kwargs):
+            del args, kwargs
+            raise FileNotFoundError("ffmpeg")
+
+        monkeypatch.setattr(
+            "videocaptioner.core.asr.faster_whisper.subprocess.run", _raise
+        )
+        with pytest.raises(RuntimeError, match="ffmpeg not found"):
+            _decode_audio_to_float32(tmp_path / "a.wav")
 
 
 class TestModelPathResolution:
@@ -106,6 +118,14 @@ class TestModelPathResolution:
 
 
 class TestRunWithMockModel:
+    @pytest.fixture(autouse=True)
+    def _stub_audio_decode(self, monkeypatch):
+        """Keep mock-model tests independent of a system ffmpeg binary."""
+        monkeypatch.setattr(
+            "videocaptioner.core.asr.faster_whisper._decode_audio_to_float32",
+            lambda path: np.zeros(1600, dtype=np.float32),
+        )
+
     def test_run_produces_srt(self, tmp_path, monkeypatch):
         fake_audio = tmp_path / "a.wav"
         _silence_wav(fake_audio)

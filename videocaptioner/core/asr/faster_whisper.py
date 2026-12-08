@@ -83,6 +83,9 @@ def _decode_audio_to_float32(audio_path: Path) -> Any:
         "error",
         "-i",
         str(audio_path),
+        # Match PyAV's container.decode(audio=0) stream selection.
+        "-map",
+        "0:a:0",
         "-vn",
         "-f",
         "f32le",
@@ -95,13 +98,19 @@ def _decode_audio_to_float32(audio_path: Path) -> Any:
     creationflags = (
         getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     )
-    result = subprocess.run(
-        cmd, capture_output=True, creationflags=creationflags, check=False
-    )
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, creationflags=creationflags, check=False
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            "ffmpeg not found; install ffmpeg or use the packaged desktop build"
+        ) from exc
     if result.returncode != 0:
         detail = (result.stderr or b"").decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"ffmpeg failed to decode audio: {detail}")
-    return np.frombuffer(result.stdout, dtype=np.float32)
+    # copy() keeps the samples writable; faster-whisper may normalize in place.
+    return np.frombuffer(result.stdout, dtype=np.float32).copy()
 
 
 def _format_timestamp(seconds: float) -> str:

@@ -80,14 +80,49 @@ def test_modelscope_model_zoo_is_excluded_from_bundle() -> None:
 
 
 def test_av_stub_supports_faster_whisper_import() -> None:
-    """The stub must provide every PyAV attribute imported by faster_whisper."""
-    script = (
-        "import runpy, sys\n"
-        f"runpy.run_path({str(AV_STUB_PATH)!r})\n"
-        "import faster_whisper.audio\n"
-        "assert 'av' in sys.modules\n"
-        "print('ok')\n"
-    )
+    """The stub must satisfy both import-time and call-time PyAV references."""
+    script = f"""
+import importlib.abc
+import runpy
+import sys
+
+
+class BlockAv(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "av" or fullname.startswith("av."):
+            raise ModuleNotFoundError(fullname)
+
+
+sys.meta_path.insert(0, BlockAv())
+runpy.run_path({str(AV_STUB_PATH)!r})
+
+import av
+import faster_whisper.audio as fw_audio
+
+assert av.audio.resampler.AudioResampler
+assert av.audio.fifo.AudioFifo
+assert issubclass(av.error.InvalidDataError, Exception)
+for factory in (av.audio.resampler.AudioResampler, av.audio.fifo.AudioFifo):
+    try:
+        factory()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("stub constructors must fail loudly")
+try:
+    av.open("sample.wav")
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("stub av.open must fail loudly")
+try:
+    fw_audio.decode_audio(b"")
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("decode_audio must not silently use the stub")
+print("ok")
+"""
     result = subprocess.run(
         [sys.executable, "-c", script],
         cwd=str(ROOT),

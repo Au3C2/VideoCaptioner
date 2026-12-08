@@ -108,28 +108,9 @@ excludes = [
 # duplicates.
 runtime_hooks = [str(ROOT / "packaging" / "pyinstaller_hooks" / "av_stub.py")]
 
+sys.path.insert(0, str(ROOT / "scripts"))
+from pyinstaller_helpers import drop_libs_dir_duplicates  # noqa: E402
 
-def _drop_libs_dir_duplicates(analysis):
-    """Drop redundant DLLs from the bundle root and unused pywin32 IDE binaries.
-
-    numpy's package-local directory is registered with os.add_dll_directory at
-    import time, so the duplicate at the bundle root is redundant. Entries whose
-    destination already points into the *.libs directory are kept. Pythonwin's
-    win32ui.pyd is reached only through the excluded IDE package (its MFC
-    dependency comes along with it).
-    """
-    kept = []
-    for dest, src, typecode in analysis.binaries:
-        src_parent = Path(src).parent.name
-        dest_path = Path(dest.replace("\\", "/"))
-        is_root_copy = len(dest_path.parts) == 1
-        if src_parent.endswith(".libs") and is_root_copy:
-            continue
-        if dest_path.parts and dest_path.parts[0].lower() == "pythonwin":
-            continue
-        kept.append((dest, src, typecode))
-    analysis.binaries = kept
-    return analysis
 
 # MSVC runtime DLLs must not be UPX-compressed (loader compatibility)
 upx_exclude = [
@@ -163,8 +144,8 @@ def _analysis(entry: str):
     )
 
 
-gui_a = _drop_libs_dir_duplicates(_analysis("videocaptioner/gui_entry.py"))
-cli_a = _drop_libs_dir_duplicates(_analysis("videocaptioner/__main__.py"))
+gui_a = drop_libs_dir_duplicates(_analysis("videocaptioner/gui_entry.py"))
+cli_a = drop_libs_dir_duplicates(_analysis("videocaptioner/__main__.py"))
 
 gui_pyz = PYZ(gui_a.pure, gui_a.zipped_data, cipher=block_cipher)
 cli_pyz = PYZ(cli_a.pure, cli_a.zipped_data, cipher=block_cipher)
