@@ -74,7 +74,43 @@ excludes = [
     "ruff",
     "test",
     "unittest",
+    # PyAV is only used by faster_whisper.audio.decode_audio(). The app decodes
+    # audio through the bundled ffmpeg binary instead (see
+    # videocaptioner/core/asr/faster_whisper.py), so shipping PyAV's FFmpeg
+    # libraries would duplicate ~135 MB of codecs already present in ffmpeg.
+    # packaging/pyinstaller_hooks/av_stub.py keeps the import working.
+    "av",
+    # Optional Hugging Face Xet transfer backend; huggingface_hub falls back to
+    # regular HTTP downloads when the package is absent.
+    "hf_xet",
+    # pywin32's IDE subpackage, pulled in by PyInstaller's pywin32 hook. The
+    # window-effects code only uses the win32api/win32gui modules. The on-disk
+    # package name is lowercase; both spellings are listed because module name
+    # matching is case-sensitive.
+    "Pythonwin",
+    "pythonwin",
+    # modelscope/__init__.py imports its inference/training subpackages inside
+    # a TYPE_CHECKING block. PyInstaller follows that block and bundles the
+    # whole model zoo (~1900 modules). The app only uses hub downloads, which
+    # live in modelscope.hub and do not touch these packages.
+    "modelscope.exporters",
+    "modelscope.metrics",
+    "modelscope.models",
+    "modelscope.msdatasets",
+    "modelscope.pipelines",
+    "modelscope.preprocessors",
+    "modelscope.trainers",
 ]
+
+# numpy registers its package-local DLL directory (numpy.libs) at runtime with
+# os.add_dll_directory. PyInstaller also copies the same DLLs to the bundle
+# root, duplicating ~21 MB; keep the package-local copies and drop the root
+# duplicates.
+runtime_hooks = [str(ROOT / "packaging" / "pyinstaller_hooks" / "av_stub.py")]
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from pyinstaller_helpers import drop_libs_dir_duplicates  # noqa: E402
+
 
 # MSVC runtime DLLs must not be UPX-compressed (loader compatibility)
 upx_exclude = [
@@ -99,7 +135,7 @@ def _analysis(entry: str):
         hiddenimports=hiddenimports,
         hookspath=[],
         hooksconfig={},
-        runtime_hooks=[],
+        runtime_hooks=runtime_hooks,
         excludes=excludes,
         win_no_prefer_redirects=False,
         win_private_assemblies=False,
@@ -108,8 +144,8 @@ def _analysis(entry: str):
     )
 
 
-gui_a = _analysis("videocaptioner/gui_entry.py")
-cli_a = _analysis("videocaptioner/__main__.py")
+gui_a = drop_libs_dir_duplicates(_analysis("videocaptioner/gui_entry.py"))
+cli_a = drop_libs_dir_duplicates(_analysis("videocaptioner/__main__.py"))
 
 gui_pyz = PYZ(gui_a.pure, gui_a.zipped_data, cipher=block_cipher)
 cli_pyz = PYZ(cli_a.pure, cli_a.zipped_data, cipher=block_cipher)

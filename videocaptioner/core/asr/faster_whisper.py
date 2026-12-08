@@ -1,5 +1,7 @@
 import hashlib
+import os
 import shutil
+import subprocess
 import tempfile
 import threading
 from pathlib import Path
@@ -62,6 +64,53 @@ def clear_model_cache() -> None:
         _MODEL_CACHE.clear()
     # CTranslate2 frees native buffers when the model is garbage collected.
     del models
+
+
+def _decode_audio_to_float32(audio_path: Path) -> Any:
+    """Decode an audio file to 16 kHz mono float32 samples using ffmpeg.
+
+    faster-whisper's PyAV-based decoder is excluded from the desktop bundle to
+    avoid shipping a second FFmpeg stack next to the bundled ffmpeg binary.
+    ffmpeg performs the same conversion, and WhisperModel.transcribe() accepts
+    the resulting array directly.
+    """
+    import numpy as np
+
+    cmd = [
+        "ffmpeg",
+        "-nostdin",
+        "-v",
+        "error",
+        "-i",
+        str(audio_path),
+        # Match PyAV's container.decode(audio=0) stream selection.
+        "-map",
+        "0:a:0",
+        "-vn",
+        "-f",
+        "f32le",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-",
+    ]
+    creationflags = (
+        getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    )
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, creationflags=creationflags, check=False
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            "ffmpeg not found; install ffmpeg or use the packaged desktop build"
+        ) from exc
+    if result.returncode != 0:
+        detail = (result.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"ffmpeg failed to decode audio: {detail}")
+    # copy() keeps the samples writable; faster-whisper may normalize in place.
+    return np.frombuffer(result.stdout, dtype=np.float32).copy()
 
 
 def _format_timestamp(seconds: float) -> str:
@@ -258,13 +307,14 @@ class FasterWhisperASR(BaseASR):
 
             callback(*ASRStatus.TRANSCRIBING.with_progress(5))
             model = self._load_model()
+            audio = _decode_audio_to_float32(wav_path)
 
             vad_parameters = None
             if self.vad_filter:
                 vad_parameters = {"threshold": self.vad_threshold}
 
             segments, info = model.transcribe(
-                str(wav_path),
+                audio,
                 language=self.language or None,
                 vad_filter=self.vad_filter,
                 vad_parameters=vad_parameters,

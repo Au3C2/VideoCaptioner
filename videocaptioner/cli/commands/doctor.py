@@ -1,5 +1,7 @@
 """doctor command -- diagnose local dependencies and configuration."""
 
+import contextlib
+import io
 import json
 import shutil
 import subprocess
@@ -41,6 +43,8 @@ def _run_checks(config: dict, *, check_api: bool = False) -> list[Check]:
     checks.append(_check_command("ffprobe", "Required for media duration checks."))
     checks.append(_check_ytdlp())
     checks.append(_check_config_file())
+    checks.append(_check_faster_whisper_runtime())
+    checks.append(_check_modelscope_runtime())
     checks.extend(_check_transcribe(config))
     checks.extend(_check_subtitle(config))
     checks.extend(_check_dubbing(config))
@@ -79,6 +83,48 @@ def _check_ytdlp() -> Check:
         return Check("yt-dlp", "ok", "embedded yt_dlp module" + (f" ({version})" if version else ""))
     except Exception:
         return Check("yt-dlp", "error", "yt-dlp not found. Required by videocaptioner download.", "Install yt-dlp and make sure it is on PATH")
+
+
+def _check_faster_whisper_runtime() -> Check:
+    """Verify the bundled local ASR stack loads its native libraries."""
+    try:
+        import ctranslate2
+        import faster_whisper
+        import numpy
+        import onnxruntime
+
+        details = ", ".join(
+            [
+                f"faster-whisper {faster_whisper.__version__}",
+                f"ctranslate2 {ctranslate2.__version__}",
+                f"onnxruntime {onnxruntime.__version__}",
+                f"numpy {numpy.__version__}",
+            ]
+        )
+        return Check("faster-whisper", "ok", details)
+    except Exception as exc:
+        return Check(
+            "faster-whisper",
+            "error",
+            f"{type(exc).__name__}: {exc}",
+            "Reinstall the application; the bundled ASR runtime is incomplete",
+        )
+
+
+def _check_modelscope_runtime() -> Check:
+    """Verify the bundled ModelScope download runtime imports cleanly."""
+    buffer = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
+            from modelscope.hub.snapshot_download import snapshot_download  # noqa: F401
+    except Exception as exc:
+        return Check(
+            "modelscope",
+            "error",
+            f"{type(exc).__name__}: {exc}",
+            "Reinstall the application; the model download runtime is incomplete",
+        )
+    return Check("modelscope", "ok", "model download runtime available")
 
 
 def _yt_dlp_version_is_old(version: str) -> bool:
