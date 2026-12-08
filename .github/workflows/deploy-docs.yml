@@ -1,14 +1,9 @@
 name: Deploy Documentation
 
 on:
-  push:
-    branches:
-      - master
-      - main
-      - dev
-    paths:
-      - "docs/**"
-      - ".github/workflows/deploy-docs.yml"
+  # GitHub Pages is not enabled for this fork yet. Deploy manually after
+  # enabling Pages in repository settings; automatic push deployment would
+  # otherwise fail with "Creating Pages deployment failed / Not Found".
   workflow_dispatch:
 
 permissions:
