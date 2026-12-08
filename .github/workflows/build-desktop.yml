@@ -88,6 +88,11 @@ jobs:
 
   macos-dmg:
     name: macOS arm64 DMG
+    # macOS arm64 runners are capacity-limited; GitHub cancels jobs that wait
+    # more than 15 minutes in the queue, which turned master pushes red without
+    # any code problem. Build macOS on pull requests (pre-merge verification)
+    # and release tags only; Windows still validates every master push.
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
