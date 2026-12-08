@@ -140,11 +140,10 @@ class VersionChecker(QObject):
     def has_new_version(self) -> bool:
         """Check if new version is available"""
         try:
-            latest_ver = self.latest_version.lstrip("v")
-            current_ver = self.current_version.lstrip("v")
-
-            latest_ver_num = QVersionNumber.fromString(latest_ver)
-            current_ver_num = QVersionNumber.fromString(current_ver)
+            latest_ver_num = _version_number(self.latest_version)
+            current_ver_num = _version_number(self.current_version)
+            if latest_ver_num.isNull() or current_ver_num.isNull():
+                return False
 
             if latest_ver_num > current_ver_num:
                 logger.info(
