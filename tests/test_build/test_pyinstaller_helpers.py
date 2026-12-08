@@ -7,7 +7,14 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from build_desktop import _bundle_version  # noqa: E402
 from pyinstaller_helpers import drop_libs_dir_duplicates  # noqa: E402
+
+
+def test_bundle_version_strips_pep440_suffixes() -> None:
+    assert _bundle_version("1.4.4+au3c2") == "1.4.4"
+    assert _bundle_version("1.4.5.dev8+g2b92ec0") == "1.4.5"
+    assert _bundle_version("not-a-version") == "0.0.0"
 
 
 def _analysis(binaries, datas=()):

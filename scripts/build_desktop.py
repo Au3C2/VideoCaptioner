@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -60,6 +61,17 @@ def _version() -> str:
         if result.returncode == 0 and result.stdout.strip():
             return result.stdout.strip().lstrip("v")
     return "0.0.0-dev"
+
+
+def _bundle_version(version: str) -> str:
+    """Return the numeric x.y.z prefix required by CFBundleShortVersionString.
+
+    PEP 440 local versions such as ``1.4.4+au3c2`` are valid package versions
+    but not valid Apple bundle versions; keep the fork suffix in the display
+    version and artifact names only.
+    """
+    match = re.match(r"\d+(?:\.\d+){0,2}", version)
+    return match.group(0) if match else "0.0.0"
 
 
 def ensure_version_file(version: str) -> None:
@@ -500,7 +512,9 @@ def main() -> int:
 
     version = _version()
     # The spec's BUNDLE reads this for Info.plist CFBundleShortVersionString.
-    os.environ["VIDEOCAPTIONER_APP_VERSION"] = version
+    # Apple expects a numeric x.y.z value; the full PEP 440 version (including
+    # the fork suffix) is used for artifact names and the app's display version.
+    os.environ["VIDEOCAPTIONER_APP_VERSION"] = _bundle_version(version)
     if args.clean:
         clean()
     if args.dmg_only:
